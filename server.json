@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Mamoo85/publicrecords-mcp",
+  "title": "PublicRecords MCP",
+  "description": "44 US/EU public-record lookups as typed agent tools: layoffs, licences, filings, recalls, tenders, sanctions.",
+  "repository": {"url": "https://github.com/Mamoo85/publicrecords-mcp", "source": "github"},
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/mamoo85/publicrecords-mcp:0.2.0",
+      "transport": {"type": "stdio"},
+      "environmentVariables": [
+        {"name": "APIFY_TOKEN", "description": "Your Apify API token (you pay Apify pay-per-event prices directly).", "isRequired": true, "isSecret": true}
+      ]
+    }
+  ]
+}
