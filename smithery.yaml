@@ -1,0 +1,11 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    required: [apifyToken]
+    properties:
+      apifyToken:
+        type: string
+        description: Your Apify API token (you pay Apify pay-per-event prices directly).
+  commandFunction: |-
+    (config) => ({ command: 'python', args: ['/app/publicrecords_mcp.py'], env: { APIFY_TOKEN: config.apifyToken } })

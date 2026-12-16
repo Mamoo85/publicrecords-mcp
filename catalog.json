@@ -1,0 +1,3212 @@
+{
+ "owner": "transparent_meteorite",
+ "tools": [
+  {
+   "actor": "warn-layoff-alerts",
+   "title": "WARN Layoff Scraper: WARN Act Notices & Alerts, 11 States",
+   "description": "WARN layoff scraper and alerts for 11 official US state lists (TX, CA, WA, OR, MD, VA, NC, MI, IL, PA, WI). Returns one row per notice: employer, workers affected, city, notice and layoff dates, closure flag, source link. Input: states, days back. From $0.93 per 1K notices.",
+   "required": [],
+   "properties": {
+    "states": {
+     "type": "array",
+     "description": "States to pull (2-letter codes). Supported: TX (Texas open data), OR (Oregon HECC tracker), CA (California EDD current-quarter report), WA (Washington ESD database), MD (Maryland DLLR), VA (Virginia VEC/VirginiaWorks), NC (North Carolina Commerce), MI (Michigan LEO), IL (Illinois DCEO / workNet), PA (Pennsylvania L&I; notices are listed by month, so notice_date is the first of that month), WI (Wisconsin DWD). Any other code is skipped with a note in the log. Oregon rows include notices that Oregon filed for multi-state employers; the row's state field is the actual layoff location when the tracker gives one, and source_state is OR.",
+     "default": [
+      "TX"
+     ]
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Only notices with a notice date in the last N days (max 365). The Texas open-data feed is updated irregularly, so the default is a full year to make sure you always see the latest filings.",
+     "default": 365
+    },
+    "noticeDateFrom": {
+     "type": "string",
+     "description": "Only notices filed on or after this date, YYYY-MM-DD. Overrides 'Notices from the last N days'. Use with 'to' for an exact window."
+    },
+    "noticeDateTo": {
+     "type": "string",
+     "description": "Only notices filed on or before this date, YYYY-MM-DD (inclusive). Leave empty for no upper bound."
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Hard cap on notices returned, and charged, in this run. Each notice is $0.00093 on the Apify free plan, so 50 notices = $0.05.",
+     "default": 100
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Skip notices you already received in an earlier run (matched by employer + notice date + city), so a schedule never charges twice for the same notice. Turn off to re-pull the same window.",
+     "default": true
+    },
+    "minLayoffCount": {
+     "type": "integer",
+     "description": "Same as 'Minimum affected workers' (kept for older saved tasks). 0 = no minimum.",
+     "default": 0
+    },
+    "minAffectedWorkers": {
+     "type": "integer",
+     "description": "Only notices affecting at least this many workers. 0 = no minimum. Same filter as 'Minimum layoff count' (the larger of the two applies). Try 100 for large layoffs only.",
+     "default": 0
+    },
+    "onlyClosures": {
+     "type": "boolean",
+     "description": "Keep only notices whose filed type says closure, shutdown or relocation (CA, WA, OR, MD, VA, NC, MI publish a type). Texas publishes no type, so Texas rows are skipped when this is on.",
+     "default": false
+    },
+    "apolloApiKey": {
+     "type": "string",
+     "description": "Your Apollo.io API key. When set, each notice gets the employer's website domain and main phone from an Apollo company search (company-level only, no personal emails). Uses your Apollo credits, and adds a separate $0.05 charge only when a domain or phone is actually found. Can also be set with the APOLLO_API_KEY environment variable."
+    },
+    "socrataAppToken": {
+     "type": "string",
+     "description": "Free app token from data.texas.gov. Only needed for very frequent pulls. Can also be set with the SOCRATA_APP_TOKEN environment variable."
+    },
+    "webhookUrl": {
+     "type": "string",
+     "description": "Optional. Delivered notices are POSTed here as JSON batches: { source, count, records: [...] }. Works with any n8n, Make or Zapier webhook.",
+     "default": ""
+    },
+    "webhookBatchSize": {
+     "type": "integer",
+     "description": "Records per webhook POST.",
+     "default": 100
+    }
+   },
+   "events": {
+    "warn-notice": 0.00093,
+    "enriched-contact": 0.05
+   }
+  },
+  {
+   "actor": "contractor-license-lookup",
+   "title": "Contractor License Lookup: Verify State Trade Licenses",
+   "description": "Verify and monitor contractor and trade licenses from official state open-data portals (WA, TX, CT, CO, OR, DE): status, expiration, address and phone where published. Filter by trade, city, ZIP, name or number.",
+   "required": [],
+   "properties": {
+    "mode": {
+     "type": "string",
+     "description": "search: find licenses by trade, location, name or number. verify: one output row per item in the verify list, with found / not found. new_licenses: licenses issued or registered in the last N days (states that publish an issue date).",
+     "default": "search",
+     "enum": [
+      "search",
+      "verify",
+      "new_licenses"
+     ]
+    },
+    "states": {
+     "type": "array",
+     "description": "Which state datasets to query. Empty = all 6 states. Oregon has two sources (CCB construction contractors and BCD electrical, plumbing, boiler and elevator licenses)."
+    },
+    "trade": {
+     "type": "string",
+     "description": "Normalized trade. States whose license types cannot express this trade are skipped (listed in the OUTPUT summary). Leave empty for all trades.",
+     "enum": [
+      "general",
+      "home_improvement",
+      "electrical",
+      "plumbing",
+      "hvac",
+      "roofing",
+      "painting",
+      "concrete_masonry",
+      "carpentry_drywall",
+      "flooring_tile",
+      "landscaping",
+      "handyman",
+      "siding_gutters",
+      "fencing",
+      "excavation_demolition",
+      "fire_protection",
+      "elevator",
+      "well_pump",
+      "solar",
+      "sign",
+      "asbestos_lead",
+      "pool_spa",
+      "glass_glazing",
+      "sheet_metal",
+      "boiler",
+      "appliance",
+      "insulation",
+      "other"
+     ]
+    },
+    "city": {
+     "type": "string",
+     "description": "Exact city name as published (case-insensitive), for example Seattle or Austin."
+    },
+    "zip": {
+     "type": "string",
+     "description": "ZIP or ZIP prefix, for example 98101 or 981."
+    },
+    "county": {
+     "type": "string",
+     "description": "County name without the word County, for example Harris. Only Texas and Oregon publish county; other states are skipped when this is set."
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Maximum license records to return across all states (split fairly across states first, then topped up). Ignored in verify mode, which returns one row per input.",
+     "default": 100
+    },
+    "businessName": {
+     "type": "array",
+     "description": "One keyword per line. A record matches if any keyword matches; within a keyword every word must appear in the business or DBA name. Example: smith roofing."
+    },
+    "personName": {
+     "type": "array",
+     "description": "One per line. Matches licensee or principal / responsible person names (word order does not matter). Example: john smith."
+    },
+    "licenseNumber": {
+     "type": "string",
+     "description": "Exact license number, for example 4WALLWD781M5 (WA), HIC.0702746 (CT), 100836 (CO)."
+    },
+    "activeOnly": {
+     "type": "boolean",
+     "description": "Keep only licenses whose status is active AND whose expiration date has not passed.",
+     "default": true
+    },
+    "contractorsOnly": {
+     "type": "boolean",
+     "description": "Keep only business / contractor-level licenses and drop individual journeyman, apprentice and technician licenses.",
+     "default": false
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "new_licenses mode: licenses issued in the last N days.",
+     "default": 30
+    },
+    "expiringWithinDays": {
+     "type": "integer",
+     "description": "isExpiringSoon is true when the license expires within this many days.",
+     "default": 60
+    },
+    "onlyExpiringSoon": {
+     "type": "boolean",
+     "description": "Keep only licenses that expire within the window above. Useful for renewal, bonding and insurance outreach.",
+     "default": false
+    },
+    "verifyList": {
+     "type": "array",
+     "description": "verify mode: one license number or business name per line (max 1000). Prefix with a state to narrow it, for example TX:100733 or WA:4WALLWD781M5."
+    },
+    "verifyBy": {
+     "type": "string",
+     "description": "Auto treats items with digits and no spaces as license numbers, everything else as names (exact name first, then contains).",
+     "default": "auto",
+     "enum": [
+      "auto",
+      "licenseNumber",
+      "name"
+     ]
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "license-record": 0.0018
+   }
+  },
+  {
+   "actor": "business-entity-search",
+   "title": "Business Entity Search: Verify Companies in 6 US States",
+   "description": "Verify business names against official Secretary of State open data for CO, NY, OR, CT, PA and TX in bulk: match score, status, formation date, registered agent, addresses, officers and source link.",
+   "required": [],
+   "properties": {
+    "names": {
+     "type": "array",
+     "description": "One company name per line. Each name is looked up in every selected state; legal suffixes (Inc., LLC, Corp.) and punctuation are normalised before matching. Up to 10,000 names per run. A name with no match returns one free row with found = false."
+    },
+    "query": {
+     "type": "string",
+     "description": "Optional. Find entities whose name contains all of these words, e.g. \"rocky mountain brewing\". Returns up to Max results rows, best matches first."
+    },
+    "entityIds": {
+     "type": "array",
+     "description": "Optional. Registry IDs to fetch directly, e.g. CO:19931121425 or NY:69033 (state prefix recommended; without it every selected state is searched). TX accepts the SOS file number or the taxpayer number."
+    },
+    "states": {
+     "type": "array",
+     "description": "Which state registries to search. Empty = all six.",
+     "default": [
+      "CO",
+      "NY",
+      "OR",
+      "CT",
+      "PA",
+      "TX"
+     ]
+    },
+    "matchMode": {
+     "type": "string",
+     "description": "exact: same name once legal suffixes are ignored. startsWith (default): exact plus names that start with your name as whole words, e.g. \"Sheetz\" -> \"Sheetz Bakery, Inc.\". contains: every word of your name appears anywhere in the registry name (broader, slower).",
+     "default": "startsWith",
+     "enum": [
+      "exact",
+      "startsWith",
+      "contains"
+     ]
+    },
+    "maxResultsPerName": {
+     "type": "integer",
+     "description": "Best-scoring matches kept for each name across all states (1 to 100).",
+     "default": 5
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Cap on matched entity rows delivered (and charged) this run. Not-found rows do not count.",
+     "default": 100
+    },
+    "includeInactive": {
+     "type": "boolean",
+     "description": "Also return dissolved, withdrawn, revoked or forfeited entities. Only CO, CT and TX publish inactive records; NY, OR and PA open data list active entities only.",
+     "default": false
+    },
+    "entityTypes": {
+     "type": "array",
+     "description": "Keep only these types. Empty = all."
+    },
+    "formedAfter": {
+     "type": "string",
+     "description": "Keep entities formed or registered on or after this date (YYYY-MM-DD)."
+    },
+    "formedBefore": {
+     "type": "string",
+     "description": "Keep entities formed or registered on or before this date (YYYY-MM-DD)."
+    },
+    "city": {
+     "type": "string",
+     "description": "Keep entities whose listed city matches (case-insensitive). Note which address each state lists: see the README coverage table."
+    },
+    "zip": {
+     "type": "string",
+     "description": "Keep entities whose listed ZIP starts with these 5 digits."
+    },
+    "includeOfficers": {
+     "type": "boolean",
+     "description": "Return officer/principal names and titles where the state publishes them (CT, PA, NY chief executive). Costs one extra request per CT batch.",
+     "default": true
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "entity-record": 0.0014
+   }
+  },
+  {
+   "actor": "new-business-filings",
+   "title": "New Business Filings: New LLCs and Corporations by State",
+   "description": "A business filings delta feed of new LLCs and corporations from official Secretary of State open data (CO, NY, OR, CT). Each record has name, filing date, type, status, registered agent, public address and source link. Filter by state, type or keyword; deduped across runs. No login.",
+   "required": [],
+   "properties": {
+    "states": {
+     "type": "array",
+     "description": "Which state portals to query. Supported: CO (Colorado), NY (New York), OR (Oregon), CT (Connecticut). Empty = all four.",
+     "default": [
+      "CO",
+      "NY"
+     ]
+    },
+    "companyName": {
+     "type": "string",
+     "description": "Name-search mode: find entities whose name contains this text in the selected states (no date window, dedupe off). Leave empty for the new-filings feed."
+    },
+    "exactMatch": {
+     "type": "boolean",
+     "description": "With Company name search: match the full registered name exactly (case-insensitive) instead of 'contains'.",
+     "default": false
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Return entities formed or registered in the last N days (1 to 90).",
+     "default": 7
+    },
+    "entityTypes": {
+     "type": "array",
+     "description": "Keep only these entity types. Empty = all. Nonprofits are included only if you select NONPROFIT or leave this empty."
+    },
+    "keywords": {
+     "type": "array",
+     "description": "Keep only entities whose name contains any of these words (case-insensitive), e.g. roofing, plumbing, holdings, cannabis."
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Cap on filings delivered (and charged) this run, split evenly across the selected states.",
+     "default": 25
+    },
+    "maxResultsPerState": {
+     "type": "integer",
+     "description": "Optional cap per state. Empty = Max items split evenly across states."
+    },
+    "activeOnly": {
+     "type": "boolean",
+     "description": "Drop rejected, dissolved, withdrawn or delinquent records. States that publish no status (NY, OR) are always kept.",
+     "default": true
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Skip filings already delivered in a previous run (tracked by state and entity ID in a named key-value store). A repeat run on the same input delivers 0 rows and charges 0 filing events.",
+     "default": true
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Name of the named key-value store that remembers delivered filings. Change it to keep separate feeds or to reset dedupe.",
+     "default": "new-business-filings-seen"
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "filing-returned": 0.0028
+   }
+  },
+  {
+   "actor": "eu-business-registry-search",
+   "title": "EU Business Registry Search: KYB Lookup (FR, NO, FI)",
+   "description": "Verify a company or build a feed of newly registered companies from official registers in France, Norway and Finland: registry ID, legal form, status, registration date, address, industry code, source link. No login.",
+   "required": [],
+   "properties": {
+    "queries": {
+     "type": "array",
+     "description": "KYB lookup mode: company names or registry numbers (French SIREN/SIRET, Norwegian 9-digit org number, Finnish business ID like 0112038-9). Leave empty for the new-registrations feed (Norway, Finland)."
+    },
+    "countries": {
+     "type": "array",
+     "description": "Registers to query. Empty = all three. France supports lookup only (its open API has no creation-date filter).",
+     "default": [
+      "FI",
+      "NO"
+     ]
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Return companies registered in the last N days (1 to 60). Ignored in lookup mode.",
+     "default": 7
+    },
+    "keywords": {
+     "type": "array",
+     "description": "Keep only new companies whose name contains any of these words, e.g. consulting, bygg, rakennus."
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Cap on company records delivered (and charged) this run.",
+     "default": 25
+    },
+    "resultsPerQuery": {
+     "type": "integer",
+     "description": "Lookup mode: how many best matches to return per query and country.",
+     "default": 3
+    },
+    "activeOnly": {
+     "type": "boolean",
+     "description": "Drop bankrupt, liquidating or dissolved entities from the new-registrations feed.",
+     "default": true
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "New-registrations mode: skip companies delivered in a previous run (tracked in a named key-value store). A repeat run delivers 0 rows and charges 0 events.",
+     "default": true
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Named key-value store that remembers delivered companies. Change it to keep separate feeds or reset dedupe.",
+     "default": "eu-registry-seen"
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "entity-returned": 0.003
+   }
+  },
+  {
+   "actor": "brazil-cnpj-company-lookup",
+   "title": "Brazil CNPJ Company Lookup: Data, Partners & CNAE",
+   "description": "Look up Brazilian companies by CNPJ list: legal name, status, CNAE activities, partners (QSA), address, phone, capital and tax regime from Receita Federal open data. No login.",
+   "required": [],
+   "properties": {
+    "cnpjs": {
+     "type": "array",
+     "description": "Brazilian company IDs (CNPJ), one per line, with or without dots, slash and dash (33.000.167/0001-01 or 33000167000101). You can paste a whole column from a spreadsheet. Check digits are validated before any lookup."
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many company records. You are charged per company record returned.",
+     "default": 100
+    },
+    "checkBranchesUpTo": {
+     "type": "integer",
+     "description": "For each CNPJ, also look up its branches (filiais) numbered 0001 to this number, using the company root. 0 = off. Branches that do not exist are skipped silently and never charged.",
+     "default": 0
+    },
+    "onlyActive": {
+     "type": "boolean",
+     "description": "Return only companies whose registration status is ATIVA. Others are skipped and not charged.",
+     "default": false
+    },
+    "states": {
+     "type": "array",
+     "description": "Two-letter state codes such as SP, RJ, MG. Companies elsewhere are skipped and not charged. Useful together with branch checks."
+    },
+    "includePartners": {
+     "type": "boolean",
+     "description": "Include the partner and administrator list with role, entry date and age range. Personal tax IDs are masked by the Receita Federal.",
+     "default": true
+    },
+    "includeSecondaryActivities": {
+     "type": "boolean",
+     "description": "Include the full list of secondary economic activities.",
+     "default": true
+    },
+    "reportUnresolved": {
+     "type": "boolean",
+     "description": "Adds a row with lookupStatus not_found, invalid or error so you can reconcile your list. These rows are never charged.",
+     "default": true
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "company-returned": 0.00084
+   }
+  },
+  {
+   "actor": "ein-lookup",
+   "title": "EIN Lookup: Find Any Company or Nonprofit EIN",
+   "description": "Find the EIN (tax ID) for US nonprofits and SEC-registered companies by name, with address, entity type and a match confidence score. Uses free public IRS (ProPublica) and SEC EDGAR data. No login, no key, no proxy.",
+   "required": [],
+   "properties": {
+    "companies": {
+     "type": "array",
+     "description": "One per line: an organization name (American Red Cross) or an EIN (53-0196605). Names return the best matches; an EIN returns that exact organization.",
+     "default": [
+      "American Red Cross",
+      "Habitat for Humanity",
+      "Goodwill Industries",
+      "Feeding America",
+      "Apple",
+      "Microsoft",
+      "Tesla",
+      "Walmart",
+      "Ford Motor",
+      "Detroit Institute of Arts",
+      "Cleveland Clinic",
+      "Salvation Army"
+     ]
+    },
+    "matchesPerQuery": {
+     "type": "integer",
+     "description": "How many candidate matches to return for each name, from each source. Each row has a confidence score so you can pick the right one.",
+     "default": 3
+    },
+    "includeNonprofits": {
+     "type": "boolean",
+     "description": "Search ProPublica Nonprofit Explorer: charities, foundations and other tax-exempt organizations.",
+     "default": true
+    },
+    "includeSecFilers": {
+     "type": "boolean",
+     "description": "Search SEC EDGAR for public companies and other SEC filers that report an EIN.",
+     "default": true
+    },
+    "includeDetails": {
+     "type": "boolean",
+     "description": "Makes one extra request per nonprofit match to add street address, revenue and tax period.",
+     "default": true
+    },
+    "minConfidence": {
+     "type": "number",
+     "description": "Drop matches whose name overlaps your query less than this (0 to 1). Raise to 0.8 for strict matching.",
+     "default": 0.5
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows in total. You pay only for rows delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "ein-result": 0.0075
+   }
+  },
+  {
+   "actor": "irs-nonprofit-990-financials",
+   "title": "IRS Nonprofit 990 Financials and Health Score",
+   "description": "IRS nonprofit Form 990 financials via the ProPublica Nonprofit Explorer API. Returns one row per organization: EIN, name, city, state, NTEE code, revenue, expenses, net assets, officer compensation total and a health score. Input: keyword, state, category or EINs. From $1.90 per 1K organizations.",
+   "required": [],
+   "properties": {
+    "query": {
+     "type": "string",
+     "description": "Words to find in organization names, for example food, youth, hospital or animal rescue. Leave empty to browse by state and category only.",
+     "default": "food"
+    },
+    "state": {
+     "type": "string",
+     "description": "Two-letter US state code, for example MI, CA or NY. Leave empty for all states.",
+     "default": "MI"
+    },
+    "nteeCategory": {
+     "type": "string",
+     "description": "Broad NTEE category of the organization.",
+     "default": "5",
+     "enum": [
+      "",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10"
+     ]
+    },
+    "eins": {
+     "type": "array",
+     "description": "Look up specific organizations by 9-digit EIN (with or without the dash). When filled, the search fields above are ignored."
+    },
+    "includeFinancials": {
+     "type": "boolean",
+     "description": "Fetch each organization's latest Form 990 numbers and compute the health score. Turn off for a fast list of names only.",
+     "default": true
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many organizations. You pay only for rows delivered.",
+     "default": 30
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "nonprofit-result": 0.0019
+   }
+  },
+  {
+   "actor": "sam-gov-opportunities",
+   "title": "SAM.gov Contract Opportunities: Federal Bids and RFPs",
+   "description": "SAM.gov contract opportunities: open US federal bids. Returns one row per notice (solicitation, RFP, RFQ, sources sought, award) with agency, NAICS, PSC, set-aside, response deadline and contracting officer name, email and phone. Input: keywords, NAICS, days posted. From $1.90 per 1K opportunities.",
+   "required": [],
+   "properties": {
+    "keywords": {
+     "type": "array",
+     "description": "Words to search in SAM.gov notices, one search per line (results are merged and de-duplicated). Example: \"cybersecurity\", \"janitorial\", \"\\\"cloud migration\\\"\" (quotes for an exact phrase). Leave empty to return every notice that matches the other filters."
+    },
+    "keywordScope": {
+     "type": "string",
+     "description": "\"Anywhere\" uses SAM.gov's own search box behaviour: it matches the title, description and attached documents, so a parts order with a standard cybersecurity clause can match \"cybersecurity\". \"Title only\" returns only notices whose title contains every word of the keyword (fewer, more precise results).",
+     "default": "anywhere",
+     "enum": [
+      "anywhere",
+      "title"
+     ]
+    },
+    "naicsCodes": {
+     "type": "array",
+     "description": "Industry codes, 2 to 6 digits. A shorter code matches every code under it. Examples: 541512 (computer systems design), 541330 (engineering), 236220 (commercial building construction), 561720 (janitorial)."
+    },
+    "pscCodes": {
+     "type": "array",
+     "description": "Federal product and service codes, upper case. A prefix matches every code under it. Examples: DA01 (IT application development), R4 (professional support services), Z1 (maintenance of real property)."
+    },
+    "setAside": {
+     "type": "array",
+     "description": "Only notices reserved for these small-business programs. Leave empty for all, including unrestricted."
+    },
+    "noticeTypes": {
+     "type": "array",
+     "description": "Which kinds of notices to return. Leave empty for all types. For open bids pick Solicitation and Combined synopsis/solicitation; for early market research pick Sources sought and Presolicitation."
+    },
+    "agency": {
+     "type": "string",
+     "description": "Keep only notices whose department, sub-tier agency or office name or code contains this text (case-insensitive). Separate several with commas. Examples: \"veterans affairs\", \"army corps of engineers\", \"FA8726\"."
+    },
+    "placeOfPerformanceState": {
+     "type": "array",
+     "description": "Two-letter US state codes where the work is performed, for example VA, TX, MI."
+    },
+    "postedWithinDays": {
+     "type": "integer",
+     "description": "Only notices posted in the last N days (US Eastern dates). Ignored when Posted from is set. Use 0 for no posted-date limit.",
+     "default": 7
+    },
+    "postedFrom": {
+     "type": "string",
+     "description": "Earliest posted date, YYYY-MM-DD. Overrides Posted within the last N days."
+    },
+    "postedTo": {
+     "type": "string",
+     "description": "Latest posted date, YYYY-MM-DD. Defaults to today."
+    },
+    "responseDeadlineFrom": {
+     "type": "string",
+     "description": "Only notices whose response deadline is on or after this date, YYYY-MM-DD. Useful to skip bids that close too soon."
+    },
+    "responseDeadlineTo": {
+     "type": "string",
+     "description": "Only notices whose response deadline is on or before this date, YYYY-MM-DD."
+    },
+    "activeOnly": {
+     "type": "boolean",
+     "description": "Return only notices that SAM.gov lists as active (not archived). Turn off to include archived notices.",
+     "default": true
+    },
+    "includeDescription": {
+     "type": "boolean",
+     "description": "Add the full notice text as plain text (HTML removed).",
+     "default": true
+    },
+    "includeContacts": {
+     "type": "boolean",
+     "description": "Add the points of contact published on the notice (usually the contracting officer and specialist): name, title, email, phone.",
+     "default": true
+    },
+    "includeAttachments": {
+     "type": "boolean",
+     "description": "Add each attachment's file name, size and download URL (the files themselves are not downloaded). Costs one extra request per notice, so runs take longer.",
+     "default": false
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Stop after this many opportunities are delivered (and charged). SAM.gov serves at most 10,000 records per search.",
+     "default": 50
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Remember every notice delivered (in a named key-value store) and skip it on later runs. Skipped notices are never charged. Ideal for a daily schedule.",
+     "default": false
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Name of the key-value store that remembers delivered notices. Use one name per saved search, for example \"va-it-bids\".",
+     "default": "sam-gov-opportunities-seen"
+    },
+    "redeliverUpdated": {
+     "type": "boolean",
+     "description": "In monitor mode, deliver a notice again when SAM.gov shows a newer modified date (an amendment changes the record). Each re-delivery is charged as an opportunity.",
+     "default": false
+    },
+    "samApiKey": {
+     "type": "string",
+     "description": "Optional. Your own key for the official Get Opportunities Public API (api.sam.gov). Leave empty to use the keyless public source. Note: the official API matches keywords on titles only and has daily request limits per key."
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "opportunity": 0.0019
+   }
+  },
+  {
+   "actor": "eu-ted-tenders-monitor",
+   "title": "TED Procurement Tenders Monitor: EU Search + Alerts",
+   "description": "Search EU public procurement notices on TED by keyword, CPV code, country, buyer, date and value: deadline, estimated value, award winners, plus a new-notices-since-last-run monitor.",
+   "required": [],
+   "properties": {
+    "keywords": {
+     "type": "array",
+     "description": "Full-text search over notice text. Any keyword matches (OR). Leave empty to filter only by the fields below."
+    },
+    "cpvCodes": {
+     "type": "array",
+     "description": "Common Procurement Vocabulary codes. A short code is a prefix: 72 or 72000000 matches all IT services. Any code matches (OR)."
+    },
+    "countries": {
+     "type": "array",
+     "description": "Country of the contracting authority, ISO 2-letter (DE, FR, PL) or 3-letter (DEU) codes. Empty = all EU/EEA."
+    },
+    "buyerName": {
+     "type": "string",
+     "description": "Contracting authority name, e.g. Bundesamt or Ministry of Health."
+    },
+    "noticeKind": {
+     "type": "string",
+     "description": "Contract notices carry deadline and estimated value. Award notices carry winners and awarded value.",
+     "default": "contracts",
+     "enum": [
+      "contracts",
+      "awards",
+      "all"
+     ]
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Publication-date window (1 to 365).",
+     "default": 7
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Cap on notices delivered (and charged) this run.",
+     "default": 25
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Skip notices delivered in a previous run (tracked in a named key-value store). A repeat run with no new notices delivers 0 rows and charges 0 events.",
+     "default": true
+    },
+    "onlyOpenForBids": {
+     "type": "boolean",
+     "description": "Contract notices only: keep notices whose submission deadline has not passed.",
+     "default": false
+    },
+    "minValue": {
+     "type": "integer",
+     "description": "Minimum estimated value (contract notices) or awarded value (award notices), in the notice currency. Notices without a published value are dropped when a value filter is set."
+    },
+    "maxValue": {
+     "type": "integer",
+     "description": "Maximum estimated or awarded value."
+    },
+    "currency": {
+     "type": "string",
+     "description": "Optional ISO currency code (EUR, PLN, SEK). When set, only notices valued in that currency pass the value filter."
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Named key-value store that remembers delivered notices. Change it to keep separate monitors or reset dedupe.",
+     "default": "eu-ted-seen"
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "notice-returned": 0.003
+   }
+  },
+  {
+   "actor": "federal-grants-contracts",
+   "title": "Federal Grants & Contracts Finder: Grants.gov + USAspending",
+   "description": "Federal grants and contracts finder: open and forecasted Grants.gov opportunities plus USAspending contract and grant awards in one schema. Returns deadlines, ceilings, amounts, agency, NAICS/PSC, recipient and an official link. Input: mode and keywords. From $1.40 per 1K results.",
+   "required": [],
+   "properties": {
+    "mode": {
+     "type": "string",
+     "description": "openOpportunities: open and forecasted grant opportunities from Grants.gov. awards: contract and grant awards already made, from USAspending.gov. both: run the two and merge into one unified output.",
+     "default": "both",
+     "enum": [
+      "openOpportunities",
+      "awards",
+      "both"
+     ]
+    },
+    "keywords": {
+     "type": "array",
+     "description": "One search per keyword, results merged and de-duplicated. Leave empty to list the newest opportunities / largest recent awards with only your other filters. Example: [\"cybersecurity\",\"rural broadband\"].",
+     "default": [
+      "cybersecurity"
+     ]
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Hard cap on rows delivered (and billed) across everything. Opportunities are delivered first, then awards.",
+     "default": 10
+    },
+    "opportunityStatuses": {
+     "type": "array",
+     "description": "posted = open for applications, forecasted = announced in advance. (Closed and archived opportunities are not offered here.)",
+     "default": [
+      "posted",
+      "forecasted"
+     ]
+    },
+    "agencies": {
+     "type": "array",
+     "description": "Optional. Grants.gov top-level agency codes, for example HHS, DOC, DOE, USDA, NSF, DOD, ED, DOT. Matches the agency filter on grants.gov.",
+     "default": []
+    },
+    "eligibilityCodes": {
+     "type": "array",
+     "description": "Optional. Grants.gov eligibility codes: 00 State governments, 01 County, 02 City or township, 04 Special district, 05 Independent school districts, 06 Public/state-controlled higher ed, 07 Federally recognized tribes, 12 Nonprofits with 501(c)(3), 13 Nonprofits without 501(c)(3), 20 Private higher ed, 21 Individuals, 22 For-profit (not small business), 23 Small businesses, 25 Others, 99 Unrestricted. Example: [\"23\",\"12\"].",
+     "default": []
+    },
+    "fundingCategories": {
+     "type": "array",
+     "description": "Optional. Grants.gov category codes, for example ST (science and technology), HL (health), ED (education), EN (energy), AG (agriculture), BC (business and commerce), CD (community development), ENV (environment), HU (humanities), IS (information and statistics), TR (transportation).",
+     "default": []
+    },
+    "assistanceListings": {
+     "type": "array",
+     "description": "Optional. For example 11.029. Opportunities for these programs only.",
+     "default": []
+    },
+    "closingWithinDays": {
+     "type": "integer",
+     "description": "Optional. Keep opportunities whose close date is within this many days from today. Opportunities with no close date (rolling) are kept only if you leave this empty."
+    },
+    "includeDetails": {
+     "type": "boolean",
+     "description": "One extra request per opportunity to Grants.gov fetchOpportunity: adds description, award ceiling and floor, expected number of awards, eligible applicants, funding instruments and posting/archive dates. No extra charge.",
+     "default": true
+    },
+    "awardKinds": {
+     "type": "array",
+     "description": "contracts = procurement contracts and delivery orders; grants = grants and cooperative agreements.",
+     "default": [
+      "contracts",
+      "grants"
+     ]
+    },
+    "awardsLookbackDays": {
+     "type": "integer",
+     "description": "Awards with activity in the last N days. Ignored when both award dates below are set. USAspending data starts at 2007-10-01.",
+     "default": 365
+    },
+    "awardsFromDate": {
+     "type": "string",
+     "description": "Optional, YYYY-MM-DD. Overrides the look-back. Example: \"2026-01-01\"."
+    },
+    "awardsToDate": {
+     "type": "string",
+     "description": "Optional, YYYY-MM-DD. Defaults to today. Example: \"2026-09-30\"."
+    },
+    "awardingAgencies": {
+     "type": "array",
+     "description": "Optional. Top-tier agency names exactly as USAspending writes them, for example Department of Defense, Department of Health and Human Services, National Aeronautics and Space Administration.",
+     "default": []
+    },
+    "naicsCodes": {
+     "type": "array",
+     "description": "Optional. Contract awards only. For example 541512 or the prefix 5415.",
+     "default": []
+    },
+    "pscCodes": {
+     "type": "array",
+     "description": "Optional. Contract awards only. Product/Service Codes such as D302 (IT systems development). Example: [\"D302\",\"R425\"].",
+     "default": []
+    },
+    "placeOfPerformanceStates": {
+     "type": "array",
+     "description": "Optional. Two-letter US state codes, for example MI, TX.",
+     "default": []
+    },
+    "recipientSearch": {
+     "type": "string",
+     "description": "Optional. Track a competitor or a customer: awards whose recipient name matches this text. Example: \"Lockheed\"."
+    },
+    "minAwardAmount": {
+     "type": "integer",
+     "description": "Optional. Awards at or above this total amount."
+    },
+    "maxAwardAmount": {
+     "type": "integer",
+     "description": "Optional. Awards at or below this total amount."
+    },
+    "awardsSortBy": {
+     "type": "string",
+     "description": "Largest amount first, or most recent start date first.",
+     "default": "amount",
+     "enum": [
+      "amount",
+      "startDate"
+     ]
+    },
+    "monitorMode": {
+     "type": "boolean",
+     "description": "Recurring-run mode: return only opportunities and awards that are new or whose status, close date, amounts or recipient changed since the last monitor run (use a high enough Max items so the whole result window is covered). The first run is a baseline and returns everything in scope. Unchanged records are not returned and not charged. Schedule the actor (Schedules tab) to get a recurring feed. Each row gets a changeType of new or changed.",
+     "default": false
+    },
+    "reportRemoved": {
+     "type": "boolean",
+     "description": "With monitor mode on, also emit one row with changeType \"removed\" for opportunities or awards returned in an earlier run that the same searches no longer return (closed, archived, aged out or edited), only if every search ran to its end. Removed rows are free: they are not charged and never count toward your charge limit or max results. Nothing is reported as removed on the baseline run, when the fetch was incomplete or hit a cap, or when your input filters changed since the baseline (the next run re-learns the baseline instead). Default off.",
+     "default": false
+    },
+    "monitorName": {
+     "type": "string",
+     "description": "Name of the saved baseline. Use a different name per watch list so schedules do not overwrite each other. Default is 'default'. Example: \"cyber-watch\".",
+     "default": "default"
+    },
+    "noticeTypes": {
+     "type": "array",
+     "description": "Extra opportunity statuses to search: posted, forecasted, closed, archived. Adds to the Opportunity statuses setting.",
+     "default": []
+    },
+    "setAsideCodes": {
+     "type": "array",
+     "description": "USAspending set-aside codes for contract awards, for example SBA, 8A, HZC, SDVOSBC, WOSB. Empty = all.",
+     "default": []
+    },
+    "naics": {
+     "type": "array",
+     "description": "Same as NAICS codes; both lists are merged.",
+     "default": []
+    },
+    "postedFrom": {
+     "type": "string",
+     "description": "Date as YYYY-MM-DD. Filters opportunities by posting date."
+    },
+    "postedTo": {
+     "type": "string",
+     "description": "Date as YYYY-MM-DD. Filters opportunities by posting date."
+    },
+    "responseDueFrom": {
+     "type": "string",
+     "description": "Date as YYYY-MM-DD. Filters opportunities by response deadline."
+    },
+    "responseDueTo": {
+     "type": "string",
+     "description": "Date as YYYY-MM-DD. Filters opportunities by response deadline."
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "opportunity-returned": 0.0014,
+    "award-returned": 0.0015
+   }
+  },
+  {
+   "actor": "federal-register-rules-notices-monitor",
+   "title": "Federal Register Rules and Notices Monitor",
+   "description": "Federal Register monitor from the free Federal Register API. Returns one row per new rule, proposed rule or notice: agencies, publication, effective and comment-close dates, abstract, CFR references, significance and an impact score. Input: document types, days back. From $1.90 per 1K documents.",
+   "required": [],
+   "properties": {
+    "documentTypes": {
+     "type": "array",
+     "description": "Which Federal Register document types to read. Leave empty for final rules and proposed rules.",
+     "default": [
+      "rule",
+      "proposed rule"
+     ]
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Keep documents published in the last N days.",
+     "default": 14
+    },
+    "searchTerm": {
+     "type": "string",
+     "description": "Optional full-text search, for example \"cybersecurity\" or \"emissions\"."
+    },
+    "agencies": {
+     "type": "array",
+     "description": "Optional agency slugs from federalregister.gov/agencies, for example environmental-protection-agency or food-and-drug-administration."
+    },
+    "significantOnly": {
+     "type": "boolean",
+     "description": "Turn on to keep only documents the agency marks as significant.",
+     "default": false
+    },
+    "openCommentPeriodOnly": {
+     "type": "boolean",
+     "description": "Turn on to keep only documents whose public comment period has not closed yet.",
+     "default": false
+    },
+    "minImpactScore": {
+     "type": "integer",
+     "description": "Optional 0 to 100. Keep only rows at or above this score.",
+     "default": 0
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, newest first. You pay only for rows delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "document-result": 0.0019
+   }
+  },
+  {
+   "actor": "congress-bills-tracker",
+   "title": "Congress Bills Tracker & Scraper: US Legislation Status",
+   "description": "Congress bills tracker for US House and Senate bills from official GovInfo data. Returns one row per bill: status, sponsor, cosponsors, recent actions, subjects, CRS summary and congress.gov link. Input: congress, bill types, keyword, policy area or exact bills. From $0.74 per 1K bills.",
+   "required": [],
+   "properties": {
+    "congress": {
+     "type": "integer",
+     "description": "Which Congress to read. 119 is the 2025-2026 Congress.",
+     "default": 119
+    },
+    "billTypes": {
+     "type": "array",
+     "description": "hr = House bills, s = Senate bills, hjres/sjres = joint resolutions, hconres/sconres = concurrent resolutions, hres/sres = simple resolutions.",
+     "default": [
+      "hr",
+      "s"
+     ]
+    },
+    "bills": {
+     "type": "array",
+     "description": "Look up exact bills instead of scanning recent ones, for example HR 1, S 25, HJRES 10. Uses the Congress number above. Leave empty to scan the most recently updated bills."
+    },
+    "keyword": {
+     "type": "string",
+     "description": "Optional. Every word must appear in the title, latest action, policy area, sponsor or subjects, for example \"artificial intelligence\"."
+    },
+    "policyArea": {
+     "type": "string",
+     "description": "Optional official policy area text, for example Health, Taxation, Armed Forces and National Security or Energy."
+    },
+    "status": {
+     "type": "string",
+     "description": "Optional. For example: Became law, Passed House, Passed Senate, In committee, Reported by committee, Introduced."
+    },
+    "sinceDate": {
+     "type": "string",
+     "description": "Optional date in YYYY-MM-DD form. Keeps bills whose latest action is on or after this date."
+    },
+    "minCosponsors": {
+     "type": "integer",
+     "description": "Optional. Keep bills with at least this many cosponsors.",
+     "default": 0
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, most recent action first. You pay only for rows delivered.",
+     "default": 50
+    },
+    "newOnly": {
+     "type": "boolean",
+     "description": "Monitor mode. Remembers what earlier runs with the same filters delivered and returns only bills that are new or whose status or latest action changed. Schedule it daily to get a bill-change feed.",
+     "default": false
+    },
+    "includeCosponsors": {
+     "type": "boolean",
+     "description": "Adds the cosponsors array (name, party, state, date, original cosponsor flag).",
+     "default": true
+    },
+    "includeActions": {
+     "type": "boolean",
+     "description": "Adds the recentActions array (date, action text, type), newest first.",
+     "default": true
+    },
+    "actionLimit": {
+     "type": "integer",
+     "description": "How many of the newest actions to include per bill.",
+     "default": 10
+    },
+    "includeSummary": {
+     "type": "boolean",
+     "description": "Adds the plain-text Congressional Research Service summary when one exists.",
+     "default": true
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "bill-result": 0.00074
+   }
+  },
+  {
+   "actor": "sec-edgar-filings-monitor",
+   "title": "SEC EDGAR 8-K Material Event Alerts: Item Decoder",
+   "description": "SEC EDGAR 8-K event alerts. Returns one row per new filing: company, CIK, tickers, each 8-K item decoded into plain English, event severity (high, medium, low), filing date and links. Also 10-K, IPO and full-text search. Input: form types, severity, days back. From $0.40 per 1K filings.",
+   "required": [
+    "formTypes"
+   ],
+   "properties": {
+    "formTypes": {
+     "type": "array",
+     "description": "SEC forms to return, one per line. Examples: 8-K, 10-K, 10-Q, S-1, F-1, 424B* (all final prospectuses), 13D, 13G, 6-K, 20-F, DEF 14A, S-4, 425, SC TO-T, NT 10-K. Shortcuts: IPO (S-1, F-1, S-11, 424B4), proxy, M&A, tender offer, delisting, late filing, any (every company form). Amendments (/A) are included automatically. Insider Forms 3, 4, 5 and 144 are not available because they name individual people.",
+     "default": [
+      "8-K"
+     ]
+    },
+    "eightKItems": {
+     "type": "array",
+     "description": "Only 8-K filings that report at least one of these items. Use codes or event names: 1.01 material agreement, 1.03 bankruptcy, 1.05 cybersecurity incident, 2.01 acquisition completed, 2.02 earnings, 2.05 restructuring/layoffs, 3.01 delisting notice, 4.01 auditor change, 4.02 restatement, 5.01 change in control, 5.02 executive change, 5.07 shareholder vote, 7.01 Reg FD, 8.01 other events. Setting this limits the run to Form 8-K."
+    },
+    "minSeverity": {
+     "type": "string",
+     "description": "Return only 8-K filings whose most serious item is at least this tier. Combine with 'Only new filings since last run' for a material-event alert feed. Any value other than 'any' limits the run to Form 8-K.",
+     "default": "any",
+     "enum": [
+      "any",
+      "low",
+      "medium",
+      "high"
+     ]
+    },
+    "tickers": {
+     "type": "array",
+     "description": "Only filings by these companies, by exchange ticker (AAPL, MSFT, BRK-B). Resolved to CIK with the official SEC ticker file. Leave empty for the whole market."
+    },
+    "ciks": {
+     "type": "array",
+     "description": "Only filings by these companies, by SEC Central Index Key (with or without leading zeros, e.g. 320193). Works for private and pre-IPO companies that have no ticker."
+    },
+    "fullTextQuery": {
+     "type": "string",
+     "description": "Optional. Search inside the filing text and exhibits with EDGAR full-text search, for example \"going concern\", \"material weakness\" or \"artificial intelligence\". Put a phrase in double quotes for an exact match. Results are ordered by relevance and include the matched document."
+    },
+    "filedWithinDays": {
+     "type": "integer",
+     "description": "Look-back window counted back from today (or from the 'Filed to' date). Default 7 days.",
+     "default": 7
+    },
+    "filedFrom": {
+     "type": "string",
+     "description": "Exact start date (YYYY-MM-DD). Overrides the look-back when set. EDGAR full-text search covers 2001 onward."
+    },
+    "filedTo": {
+     "type": "string",
+     "description": "Exact end date (YYYY-MM-DD). Default today."
+    },
+    "includeAmendments": {
+     "type": "boolean",
+     "description": "Keep amended filings such as 8-K/A and 10-K/A. Turn off to get original filings only.",
+     "default": true
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Remember every accession number delivered and skip it in later runs, so a scheduled run returns (and charges) only filings you have not received yet. Uses a named key-value store in your account.",
+     "default": false
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Name of the key-value store that keeps the delivered accession numbers. Use a different name per schedule to keep separate watch lists.",
+     "default": "sec-edgar-filings-monitor-seen"
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many filings. Newest first (or most relevant first with a full-text phrase). You pay only for filings delivered.",
+     "default": 100
+    },
+    "maxApiRequests": {
+     "type": "integer",
+     "description": "Safety cap on requests to SEC per run (each search page holds 100 filings). Raise it for large backfills.",
+     "default": 200
+    },
+    "maxRunSeconds": {
+     "type": "integer",
+     "description": "The run ends cleanly with the filings found so far when this time is reached.",
+     "default": 300
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "filing-returned": 0.0004
+   }
+  },
+  {
+   "actor": "sec-13f-institutional-holdings",
+   "title": "SEC 13F Holdings Scraper: Institutional Holdings Tracker",
+   "description": "SEC 13F holdings scraper and institutional holdings tracker for SEC EDGAR 13F-HR filings: one row per position with issuer, CUSIP, value, shares, put/call, portfolio weight, quarter, filing date, accession link and quarter-over-quarter share change. Institutions only, no login, no personal data.",
+   "required": [],
+   "properties": {
+    "managers": {
+     "type": "array",
+     "description": "SEC CIK numbers (digits) or exact manager names. Default: Berkshire Hathaway, Pershing Square, Bridgewater, Renaissance Technologies and Tiger Global.",
+     "default": [
+      "1067983",
+      "1336528",
+      "1350694",
+      "1037389",
+      "1167483"
+     ]
+    },
+    "topHoldingsPerManager": {
+     "type": "integer",
+     "description": "Largest positions by reported value kept for each manager.",
+     "default": 10
+    },
+    "includeQuarterChange": {
+     "type": "boolean",
+     "description": "Adds previous shares, share change and new/increased/decreased/unchanged from the prior 13F-HR filing.",
+     "default": true
+    },
+    "minValueUsd": {
+     "type": "integer",
+     "description": "Optional. Skip positions below this reported value.",
+     "default": 0
+    },
+    "issuerContains": {
+     "type": "string",
+     "description": "Optional text that must appear in the issuer name, for example \"apple\" or \"energy\"."
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "holding-result": 0.00076
+   }
+  },
+  {
+   "actor": "sec-company-financials-xbrl",
+   "title": "SEC Company Financials: Revenue, Income, Cash Flow by Ticker",
+   "description": "Get annual or quarterly company financials from free SEC XBRL filings: revenue, net income, assets, liabilities, cash flow, free cash flow, margins, growth and a 0-100 fundamentals score per company and fiscal period. Enter tickers or CIKs. No key, no login, no proxy.",
+   "required": [],
+   "properties": {
+    "tickers": {
+     "type": "array",
+     "description": "US-listed stock tickers, for example AAPL or MSFT. Up to 200 companies per run.",
+     "default": [
+      "AAPL",
+      "MSFT",
+      "NVDA",
+      "AMZN",
+      "GOOGL",
+      "META",
+      "JPM",
+      "XOM",
+      "WMT",
+      "KO"
+     ]
+    },
+    "ciks": {
+     "type": "array",
+     "description": "Optional SEC Central Index Key numbers, with or without leading zeros, for example 320193. Useful for companies without a ticker."
+    },
+    "periodType": {
+     "type": "string",
+     "description": "Annual returns one row per fiscal year from 10-K filings. Quarterly returns one row per quarter from 10-Q filings (Q1 to Q3; the fourth quarter is only in the 10-K and is not split out).",
+     "default": "annual",
+     "enum": [
+      "annual",
+      "quarterly"
+     ]
+    },
+    "yearsBack": {
+     "type": "integer",
+     "description": "How many fiscal years of history per company, newest first. Quarterly mode returns up to 3 quarters per year.",
+     "default": 5
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many company-period rows. You pay only for rows delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "financials-row": 0.0003
+   }
+  },
+  {
+   "actor": "sec-form-d-funding-leads",
+   "title": "Recently Funded Startups from SEC Form D: Officers, Phone",
+   "description": "Recently funded companies from new SEC Form D filings (EDGAR, Regulation D). Returns one row per filing: issuer, industry, state, offering size, amount sold, investor count, first-sale date, officers and business phone. Input: days back, industries, states, minimum amount. From $3.80 per 1K filings.",
+   "required": [],
+   "properties": {
+    "lookbackDays": {
+     "type": "integer",
+     "description": "How many business days of EDGAR filings to scan, counting only days that have a published EDGAR index. Today's index (not out until the evening) and holidays are skipped and do not use up the lookback.",
+     "default": 3
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Cap on filings delivered (and charged) this run. The default keeps a zero-config run under a minute.",
+     "default": 25
+    },
+    "industryGroups": {
+     "type": "array",
+     "description": "Keep only these EDGAR industry groups. Empty = all."
+    },
+    "states": {
+     "type": "array",
+     "description": "Two-letter state or country codes of the issuer's business address (for example CA, NY, TX). Empty = all."
+    },
+    "includeAmendments": {
+     "type": "boolean",
+     "description": "Also return Form D/A amended filings. Off by default so you only see new raises.",
+     "default": false
+    },
+    "excludePooledFunds": {
+     "type": "boolean",
+     "description": "Drop filings whose industry group is Pooled Investment Fund (VC, PE and hedge funds raising capital), leaving operating companies.",
+     "default": true
+    },
+    "excludeLimitedPartnerships": {
+     "type": "boolean",
+     "description": "Also drop issuers whose name ends in LP, L.P., LLLP or Fund. Catches investment vehicles that file without marking themselves as a pooled fund. Off by default.",
+     "default": false
+    },
+    "minAmountSold": {
+     "type": "integer",
+     "description": "Keep filings whose total amount sold so far is at least this. 0 = no minimum.",
+     "default": 0
+    },
+    "minOfferingAmount": {
+     "type": "integer",
+     "description": "Keep filings whose total offering amount is at least this. 0 = no minimum. Indefinite offerings are kept only when this is 0.",
+     "default": 0
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Skip filings already delivered in a previous run (tracked by accession number in a named key-value store). A repeat run on the same input delivers 0 rows and charges 0 filing events.",
+     "default": true
+    },
+    "secUserAgent": {
+     "type": "string",
+     "description": "Optional. Sent to sec.gov on every request. SEC requires a User-Agent with a contact email (for example \"Acme Research you@acme.com\"); without an email EDGAR answers HTTP 403. Leave empty to use the actor's own compliant User-Agent."
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Name of the named key-value store holding already-delivered accession numbers. Change it to keep separate feeds or to reset dedupe.",
+     "default": "sec-form-d-funding-leads-seen"
+    },
+    "cities": {
+     "type": "array",
+     "description": "Keep only filings whose issuer business city is one of these (case-insensitive), for example Austin. Empty = all.",
+     "default": []
+    },
+    "industries": {
+     "type": "array",
+     "description": "Same as Industry groups; both lists are merged.",
+     "default": []
+    },
+    "minAmount": {
+     "type": "integer",
+     "description": "Same as Minimum amount sold, in USD. The larger of the two is not used; this applies when Minimum amount sold is 0.",
+     "default": 0
+    },
+    "newFilingsOnly": {
+     "type": "boolean",
+     "description": "Same as Only new since last run. When set, it takes precedence. On = skip filings delivered in earlier runs (monitor mode)."
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "filing-returned": 0.0038
+   }
+  },
+  {
+   "actor": "crowdfunding-reg-cf",
+   "title": "Crowdfunding Scraper: SEC Reg CF Offerings (Form C)",
+   "description": "Crowdfunding scraper for SEC Reg CF offerings: issuer, funding platform, target and max raise, deadline, security type and state from public Form C filings.",
+   "required": [],
+   "properties": {
+    "daysBack": {
+     "type": "integer",
+     "description": "How many days back to read Form C filings from SEC EDGAR (1 to 365).",
+     "default": 30
+    },
+    "searchTerms": {
+     "type": "array",
+     "description": "Keep only offerings whose issuer, platform, security type or city contains any of these words, for example Wefunder or SAFE. Leave empty for everything."
+    },
+    "states": {
+     "type": "array",
+     "description": "Keep only issuers in these US state codes, for example CA or NY. Leave empty for all states."
+    },
+    "minTargetAmount": {
+     "type": "integer",
+     "description": "Keep only offerings whose target raise is at least this many US dollars. 0 keeps all.",
+     "default": 0
+    },
+    "openOnly": {
+     "type": "boolean",
+     "description": "Keep only offerings whose deadline has not passed.",
+     "default": false
+    },
+    "includeAmendments": {
+     "type": "boolean",
+     "description": "Also return Form C/A amendment filings. Turn off to see only new offerings.",
+     "default": true
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Safety limit on rows returned and charged. Raise it for a full 90 or 365 day pull.",
+     "default": 25
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "offering-returned": 0.0029
+   }
+  },
+  {
+   "actor": "fda-recalls-enforcement-reports",
+   "title": "FDA Recalls and Enforcement Reports Tracker",
+   "description": "FDA recalls and enforcement reports from the free openFDA API. Returns one row per recall: recall number, product, firm, class I/II/III, status, reason, dates, distribution and a severity score. Input: drug, device or food, days back, filters. From $0.93 per 1K recalls.",
+   "required": [],
+   "properties": {
+    "categories": {
+     "type": "array",
+     "description": "Which FDA enforcement reports to read: drug, device (medical devices) and food. Leave empty to read all three.",
+     "default": [
+      "drug",
+      "device",
+      "food"
+     ]
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Keep recalls whose FDA report date falls in the last N days.",
+     "default": 90
+    },
+    "classifications": {
+     "type": "array",
+     "description": "Optional. Class I is the most serious (reasonable chance of serious harm or death), class III the least. Leave empty for all classes."
+    },
+    "ongoingOnly": {
+     "type": "boolean",
+     "description": "Turn on to hide recalls the FDA already marks as completed or terminated.",
+     "default": false
+    },
+    "minSeverityScore": {
+     "type": "integer",
+     "description": "Optional 0 to 100. Keep only rows at or above this score. 80 or more is roughly class I.",
+     "default": 0
+    },
+    "keyword": {
+     "type": "string",
+     "description": "Optional phrase that must appear in the reason or product description, for example \"listeria\" or \"undeclared milk\"."
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, newest report date first. You pay only for rows delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "recall-result": 0.00093
+   }
+  },
+  {
+   "actor": "cpsc-consumer-product-recalls",
+   "title": "CPSC Consumer Product Recalls Scraper & Tracker",
+   "description": "CPSC consumer product recalls scraper using the free CPSC recalls API. Returns one row per recall: number, date, products, manufacturers, retailers, hazards, remedy, units sold, injuries reported and a severity score. Input: days back, category, keyword. From $3.00 per 1K recalls.",
+   "required": [],
+   "properties": {
+    "daysBack": {
+     "type": "integer",
+     "description": "Keep recalls announced by the CPSC in the last N days. Default is about 12 months.",
+     "default": 365
+    },
+    "productCategory": {
+     "type": "string",
+     "description": "Optional. Keep recalls whose CPSC product type contains this text, for example \"Toys\", \"Appliances\" or \"Furniture\"."
+    },
+    "keyword": {
+     "type": "string",
+     "description": "Optional phrase that must appear in the title, description, product names or hazards, for example \"fire\" or \"lithium\"."
+    },
+    "injuriesReportedOnly": {
+     "type": "boolean",
+     "description": "Turn on to keep only recalls where the CPSC text reports at least one injury or death.",
+     "default": false
+    },
+    "minSeverityScore": {
+     "type": "integer",
+     "description": "Optional 0 to 100. Keep only rows at or above this score.",
+     "default": 0
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, newest recall first. You pay only for rows delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "recall-result": 0.003
+   }
+  },
+  {
+   "actor": "nhtsa-vehicle-recalls-lookup",
+   "title": "NHTSA Vehicle Recalls Lookup: Car Recalls by Make, Model",
+   "description": "NHTSA vehicle recalls lookup from the free NHTSA API. Returns one row per recall campaign: make, model, year, component, summary, consequence, remedy, park-it and park-outside flags, over-the-air fix flag and a severity score. Input: make, model, year list. From $0.47 per 1K recalls.",
+   "required": [],
+   "properties": {
+    "vehicles": {
+     "type": "array",
+     "description": "One vehicle per line as Make,Model,Year, for example Toyota,Camry,2020. Leave the model out (Honda,2019) to cover every model of that make and year. Leave the list empty to use the popular vehicles shown here.",
+     "default": [
+      "Toyota,Camry,2020",
+      "Honda,Accord,2019",
+      "Ford,F-150,2018",
+      "Chevrolet,Silverado 1500,2019",
+      "Tesla,Model 3,2019",
+      "Nissan,Rogue,2018",
+      "Jeep,Grand Cherokee,2017",
+      "Hyundai,Elantra,2019",
+      "Kia,Soul,2018",
+      "Honda,Civic,2017",
+      "Toyota,RAV4,2019",
+      "Subaru,Outback,2018"
+     ]
+    },
+    "parkWarningsOnly": {
+     "type": "boolean",
+     "description": "Turn on to keep only recalls where NHTSA says owners should stop driving or park outside.",
+     "default": false
+    },
+    "minSeverityScore": {
+     "type": "integer",
+     "description": "Optional 0 to 100. Keep only rows at or above this score.",
+     "default": 0
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, highest severity first. You pay only for rows delivered.",
+     "default": 500
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "recall-result": 0.00047
+   }
+  },
+  {
+   "actor": "epa-echo-facility-violations",
+   "title": "EPA ECHO Facility Violations and Enforcement",
+   "description": "EPA ECHO facility violations from the free EPA ECHO web services. Returns one row per facility and program (CAA, CWA, RCRA): compliance status, quarters in noncompliance, inspections, enforcement, penalties and a risk score. Input: states, programs. From $2.30 per 1K facilities.",
+   "required": [],
+   "properties": {
+    "states": {
+     "type": "array",
+     "description": "Two-letter US state or territory codes, for example MI, OH, TX. Facilities are filtered by their state.",
+     "default": [
+      "MI"
+     ]
+    },
+    "programs": {
+     "type": "array",
+     "description": "CAA = Clean Air Act, CWA = Clean Water Act (NPDES permits), RCRA = hazardous waste. Leave empty for all three.",
+     "default": [
+      "CAA",
+      "CWA",
+      "RCRA"
+     ]
+    },
+    "onlyInViolation": {
+     "type": "boolean",
+     "description": "Keep facilities with a current violation or quarters in noncompliance. Turn off to include compliant facilities.",
+     "default": true
+    },
+    "minRiskScore": {
+     "type": "integer",
+     "description": "Optional 0 to 100. Keep only rows at or above this score.",
+     "default": 0
+    },
+    "majorOnly": {
+     "type": "boolean",
+     "description": "Air and water only: keep facilities EPA classes as major sources or major permits. Hazardous waste has no such flag and is not filtered.",
+     "default": false
+    },
+    "nameContains": {
+     "type": "string",
+     "description": "Optional text that must appear in the facility name, for example \"steel\" or \"refinery\"."
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, highest compliance-risk score first.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "facility-result": 0.0023
+   }
+  },
+  {
+   "actor": "restaurant-health-inspection-scores",
+   "title": "Restaurant Health Inspection Scores & Violations",
+   "description": "Restaurant health inspection scores and violations for NYC, Chicago, King County WA, Montgomery County MD and Austin. Returns one row per restaurant: latest inspection, top violations, a new-restaurant signal and a 0-100 risk score. Input: cities, days back. From $1.90 per 1K rows.",
+   "required": [],
+   "properties": {
+    "cities": {
+     "type": "array",
+     "description": "Which public inspection feeds to read. A feed whose newest record is older than 60 days is skipped with a warning.",
+     "default": [
+      "nyc",
+      "chicago"
+     ]
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Keep restaurants inspected in the last N days. Default 30. Large windows on New York City are capped at about 150,000 source rows.",
+     "default": 30
+    },
+    "latestOnly": {
+     "type": "boolean",
+     "description": "On (default): one row per restaurant, its most recent inspection in the window. Off: one row per inspection.",
+     "default": true
+    },
+    "onlyCritical": {
+     "type": "boolean",
+     "description": "Keep only rows where the latest inspection cited at least one critical (public health) violation, or a failed or closed result where the source gives no counts.",
+     "default": false
+    },
+    "onlyNewRestaurants": {
+     "type": "boolean",
+     "description": "Keep only restaurants with a pre-opening, initial-permit or new-license inspection in the window. A newly opened restaurant signal for sales and supply teams.",
+     "default": false
+    },
+    "restaurantsOnly": {
+     "type": "boolean",
+     "description": "On (default): drop schools, grocery stores, meat markets and similar where the source labels the facility type. Off: keep every inspected food facility.",
+     "default": true
+    },
+    "minRiskScore": {
+     "type": "integer",
+     "description": "Optional 0 to 100. Keep only rows at or above this risk score. 40 or more is a good starting point for pest-control or food-safety leads.",
+     "default": 0
+    },
+    "zipCodes": {
+     "type": "array",
+     "description": "Optional list of 5-digit ZIP codes, for example 10013 or 60661. Leave empty for all."
+    },
+    "keyword": {
+     "type": "string",
+     "description": "Optional text that must appear in the restaurant name, cuisine, facility type or address, for example \"pizza\" or \"Chinese\"."
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, newest inspection first. You pay only for rows delivered. Hard cap 100000.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "inspection-result": 0.0019
+   }
+  },
+  {
+   "actor": "cms-nursing-home-ratings-penalties",
+   "title": "Nursing Home Ratings, Fines & Penalties (CMS Care Compare)",
+   "description": "Nursing home ratings, fines and penalties from the free CMS Provider Data Catalog. Returns one row per facility: star ratings, fines, payment denials, abuse flag, special focus status, phone, address, beds and a 0-100 risk score. Input: states and filters. From $1.90 per 1K facilities.",
+   "required": [],
+   "properties": {
+    "states": {
+     "type": "array",
+     "description": "Two-letter US state codes, for example MI, OH, TX. Leave empty for all states (about 14,700 facilities).",
+     "default": [
+      "MI"
+     ]
+    },
+    "city": {
+     "type": "string",
+     "description": "Optional. Keep facilities whose city contains this text, for example \"Detroit\"."
+    },
+    "minOverallRating": {
+     "type": "integer",
+     "description": "Optional 1 to 5. Keep facilities rated at or above this."
+    },
+    "maxOverallRating": {
+     "type": "integer",
+     "description": "Optional 1 to 5. Set to 2 to find low-rated facilities. Facilities with no rating are dropped when either rating limit is set."
+    },
+    "onlyWithFines": {
+     "type": "boolean",
+     "description": "Turn on to keep only facilities with at least one fine or a fine total above zero in the last three years.",
+     "default": false
+    },
+    "ownershipType": {
+     "type": "string",
+     "description": "Optional. Text such as \"For profit\", \"Non profit\" or \"Government\"."
+    },
+    "sortBy": {
+     "type": "string",
+     "description": "Order of the rows. Rows are cut to Max rows after sorting.",
+     "default": "riskScore",
+     "enum": [
+      "riskScore",
+      "totalFinesAmount",
+      "overallRating",
+      "certifiedBeds",
+      "providerName"
+     ]
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows. You pay only for rows delivered. Hard cap 20,000.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "facility-result": 0.0019
+   }
+  },
+  {
+   "actor": "medicare-open-payments-doctors",
+   "title": "Open Payments Scraper: CMS Pharma Payments to Doctors",
+   "description": "Open Payments scraper: CMS data on pharma and device-maker payments to doctors. Returns one row per payment: doctor, manufacturer, amount, date, type of payment and product. Input: program year, plus state, doctor name, NPI, manufacturer or minimum amount. From $0.80 per 1K payments.",
+   "required": [],
+   "properties": {
+    "programYear": {
+     "type": "integer",
+     "description": "Reporting year of the CMS General Payment Data file, for example 2024. Years 2019 and later are published.",
+     "default": 2024
+    },
+    "state": {
+     "type": "string",
+     "description": "Two-letter US state of the doctor's primary address, for example MI. Leave empty for all states."
+    },
+    "recipientLastName": {
+     "type": "string",
+     "description": "Exact last name of the doctor, any case. Names are ambiguous, so add an NPI or state when you can."
+    },
+    "recipientFirstName": {
+     "type": "string",
+     "description": "Exact first name of the doctor, any case."
+    },
+    "npi": {
+     "type": "string",
+     "description": "10-digit National Provider Identifier. The most reliable way to match one doctor."
+    },
+    "manufacturerContains": {
+     "type": "string",
+     "description": "Part of the paying company's name, for example Pfizer or Medtronic."
+    },
+    "natureOfPayment": {
+     "type": "array",
+     "description": "Keep payments whose type contains one of these words, for example Consulting, Food, Travel, Gift, Speaker. Leave empty for all types."
+    },
+    "minAmountUsd": {
+     "type": "integer",
+     "description": "Keep payments of at least this many US dollars. 0 = no minimum.",
+     "default": 0
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many payments. You pay only for payments delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "payment-record": 0.0008
+   }
+  },
+  {
+   "actor": "npi-new-provider-enrollment-monitor",
+   "title": "NPI Provider Enrollment Monitor: New Healthcare Orgs",
+   "description": "New healthcare organizations from the official CMS NPPES NPI Registry (NPI type 2: clinics, pharmacies, home health, DME, labs). Returns one row per organization: taxonomy, license, practice address, phone, enumeration date, change type. Input: mode, states. From $2.00 per 1K organizations.",
+   "required": [],
+   "properties": {
+    "mode": {
+     "type": "string",
+     "description": "New enrollments = organizations whose NPI was issued on or after the start date. Changes = any organization record updated since the start date (new enrollments are labelled). Search = plain registry search with no date filter.",
+     "default": "newEnrollments",
+     "enum": [
+      "newEnrollments",
+      "changes",
+      "search"
+     ]
+    },
+    "states": {
+     "type": "array",
+     "description": "Two-letter US state or territory codes, e.g. MI, TX. Each state is scanned separately.",
+     "default": [
+      "MI"
+     ]
+    },
+    "cities": {
+     "type": "array",
+     "description": "Only organizations whose practice location is in these cities. Use together with a state.",
+     "default": []
+    },
+    "postalCodes": {
+     "type": "array",
+     "description": "5-digit ZIPs or prefixes of at least 2 digits (for example 482 for Detroit).",
+     "default": []
+    },
+    "specialties": {
+     "type": "array",
+     "description": "NUCC taxonomy description, for example Pharmacy, Home Health, Durable Medical Equipment, Clinic/Center, Laboratory, Dentist. Each one is scanned separately; wildcards like Pharm* work.",
+     "default": []
+    },
+    "primarySpecialtyOnly": {
+     "type": "boolean",
+     "description": "Keep an organization only when the chosen taxonomy is its primary one, not just one of several listed.",
+     "default": true
+    },
+    "organizationCategories": {
+     "type": "array",
+     "description": "Keep only these categories (derived from the primary taxonomy code). Leave empty for all.",
+     "default": []
+    },
+    "organizationName": {
+     "type": "string",
+     "description": "Legal or DBA name to match, at least 2 characters; trailing * works as a wildcard, e.g. Walgreen*.",
+     "default": ""
+    },
+    "npis": {
+     "type": "array",
+     "description": "Up to 200 10-digit NPI numbers to look up directly. Individual (type 1) NPIs are never returned.",
+     "default": []
+    },
+    "activeOnly": {
+     "type": "boolean",
+     "description": "Skip deactivated NPI records.",
+     "default": true
+    },
+    "lookbackDays": {
+     "type": "integer",
+     "description": "Start date = today minus this many days. Ignored when you set a start date below.",
+     "default": 7
+    },
+    "sinceDate": {
+     "type": "string",
+     "description": "YYYY-MM-DD. Overrides the look-back. Leave empty to use the look-back.",
+     "default": ""
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Cap on organizations delivered (and charged) this run. Start with 25.",
+     "default": 25
+    },
+    "requirePhone": {
+     "type": "boolean",
+     "description": "Skip rows with no practice-location phone on record.",
+     "default": false
+    },
+    "skipSeen": {
+     "type": "boolean",
+     "description": "In the new-enrollment and changes modes, skip providers delivered in an earlier run unless their record changed since. Turn off to return everything again.",
+     "default": true
+    },
+    "maxApiRequests": {
+     "type": "integer",
+     "description": "Safety cap on calls to the NPI registry for this run. Wide areas need more; a run that hits the cap returns what it found and says so.",
+     "default": 400
+    },
+    "maxRunSeconds": {
+     "type": "integer",
+     "description": "The run stops scanning after this long and delivers what it found.",
+     "default": 600
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Name of the key-value store remembering delivered providers. Change it to keep separate monitors.",
+     "default": "npi-new-provider-enrollment-monitor-seen"
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "organization-returned": 0.002
+   }
+  },
+  {
+   "actor": "clinical-trials-new-studies-tracker",
+   "title": "ClinicalTrials.gov New Studies Tracker: New Clinical Trials",
+   "description": "ClinicalTrials.gov new studies tracker. Returns one row per newly registered trial: NCT id, title, sponsor, phase, status, conditions, interventions, enrollment, dates, countries and an opportunity score, or a sponsor rollup. Input: days back, search term, phases. From $1.20 per 1K studies.",
+   "required": [],
+   "properties": {
+    "daysBack": {
+     "type": "integer",
+     "description": "Keep studies whose first-posted date on ClinicalTrials.gov falls in the last N days.",
+     "default": 30
+    },
+    "searchTerm": {
+     "type": "string",
+     "description": "Optional ClinicalTrials.gov search expression, for example \"diabetes\" or \"KRAS inhibitor\". Leave empty for all conditions."
+    },
+    "phases": {
+     "type": "array",
+     "description": "Optional. Keep only these study phases. Leave empty for all."
+    },
+    "statuses": {
+     "type": "array",
+     "description": "Optional. Keep only these statuses. Leave empty for all."
+    },
+    "minOpportunityScore": {
+     "type": "integer",
+     "description": "Optional 0 to 100. Keep only rows at or above this score.",
+     "default": 0
+    },
+    "sponsorRollup": {
+     "type": "boolean",
+     "description": "Turn on to get one row per lead sponsor (study count, phases, top conditions, total enrollment, best score) instead of one row per study.",
+     "default": false
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, best opportunity score first. You pay only for rows delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "study-result": 0.0012
+   }
+  },
+  {
+   "actor": "nih-research-grants-awarded",
+   "title": "NIH Research Grants Awarded Tracker: NIH Awards by State",
+   "description": "NIH research grants awarded, from the NIH RePORTER API. Returns one row per grant: project number, title, organization, state, award amount, fiscal year, notice date, institute, activity code and abstract snippet. Input: fiscal year, state, institute, keywords. From $1.90 per 1K grants.",
+   "required": [],
+   "properties": {
+    "fiscalYear": {
+     "type": "integer",
+     "description": "NIH fiscal year of the awards (October to September). 2026 is the most recent full year with awards.",
+     "default": 2026
+    },
+    "minAwardAmount": {
+     "type": "integer",
+     "description": "Only grants with at least this award amount. Use 0 to include every funded grant.",
+     "default": 500000
+    },
+    "states": {
+     "type": "array",
+     "description": "Two-letter US state codes of the awarded organization, for example MI or CA. Leave empty for all states."
+    },
+    "agencies": {
+     "type": "array",
+     "description": "NIH institute or center abbreviations, for example NCI, NIAID or NHLBI. Leave empty for all."
+    },
+    "searchText": {
+     "type": "string",
+     "description": "Only grants whose title or abstract contains all these words, for example diabetes or machine learning."
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, newest award first. You pay only for rows delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "grant-result": 0.0019
+   }
+  },
+  {
+   "actor": "nsf-sbir-awards",
+   "title": "NSF SBIR Awards Scraper: NSF Grants, Awardees, PIs",
+   "description": "NSF SBIR awards and NSF grants from the free NSF Awards API. Returns one row per award: award ID, title, awardee, city, state, principal investigator and email, amount, dates, program, UEI and abstract. Input: search text, program type, days back, states. From $0.90 per 1K awards.",
+   "required": [],
+   "properties": {
+    "searchText": {
+     "type": "string",
+     "description": "Words in the award title or abstract, for example battery, quantum sensing or wastewater. Leave empty for all topics."
+    },
+    "programType": {
+     "type": "string",
+     "description": "SBIR and STTR are NSF's small business innovation grants, a strong lead list for deep-tech startups. Choose All NSF awards for university research grants too.",
+     "default": "sbir_sttr",
+     "enum": [
+      "sbir_sttr",
+      "sbir",
+      "sttr",
+      "all"
+     ]
+    },
+    "sinceDays": {
+     "type": "integer",
+     "description": "Only awards dated within this many days. Use 0 for all time.",
+     "default": 365
+    },
+    "states": {
+     "type": "array",
+     "description": "Two-letter US state codes of the awardee, for example MI or CA. Leave empty for all states."
+    },
+    "awardeeName": {
+     "type": "string",
+     "description": "Part of the organization name, for example Michigan or Labs."
+    },
+    "piLastName": {
+     "type": "string",
+     "description": "Only awards whose principal investigator has this last name."
+    },
+    "minAmount": {
+     "type": "integer",
+     "description": "Only awards with an estimated total of at least this amount. 0 means no minimum.",
+     "default": 0
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows. You pay only for rows delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "award-result": 0.0009
+   }
+  },
+  {
+   "actor": "fmcsa-new-carrier-leads",
+   "title": "New Trucking Companies: FMCSA Carrier Leads, MC & USDOT",
+   "description": "From $2.40 per 1K new carriers. FMCSA carrier delta feed: new trucking companies and FMCSA carriers from the official FMCSA census, with new USDOT and MC numbers, authority registrations, officer names, status, filed email and phone.",
+   "required": [],
+   "properties": {
+    "mode": {
+     "type": "string",
+     "description": "newCarriers (default) = the feed of carriers newly added to the FMCSA census in the last N days. lookup = look up specific carriers by USDOT number, MC/MX number or company name, any registration date; the date window, 'Only new since last run' and 'Only carriers with an email' are ignored.",
+     "default": "newCarriers",
+     "enum": [
+      "newCarriers",
+      "lookup"
+     ]
+    },
+    "states": {
+     "type": "array",
+     "description": "Two-letter state codes to include, e.g. [\"TX\",\"FL\",\"GA\"]. Leave empty to get new carriers from every US state.",
+     "default": []
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Only carriers added to the FMCSA census in the last N days. 7 = this week's new authorities. Use 1-3 for a daily scheduled feed.",
+     "default": 7
+    },
+    "registeredAfter": {
+     "type": "string",
+     "description": "Optional start date YYYY-MM-DD. Overrides 'New in the last N days'. Use with 'Registered on/before' for an exact window (history up to the census start)."
+    },
+    "registeredBefore": {
+     "type": "string",
+     "description": "Optional end date YYYY-MM-DD for the registration window."
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Hard cap on carriers returned, and charged, in this run. Each carrier is $0.0024 (1,000 = $2.40).",
+     "default": 25
+    },
+    "maxResultsPerState": {
+     "type": "integer",
+     "description": "Optional cap per state so one big state cannot use the whole budget. 0 = no per-state cap.",
+     "default": 0
+    },
+    "requireEmail": {
+     "type": "boolean",
+     "description": "Return only carriers with an email address on their FMCSA filing. In our June 2026 sample of the 200 newest carriers, all 200 had one.",
+     "default": true
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Skip any carrier (by USDOT number) you already received in an earlier run, so you are never charged twice for the same carrier. Turn off to re-pull the same window.",
+     "default": true
+    },
+    "monitorMode": {
+     "type": "boolean",
+     "description": "For schedules: turns on cross-run dedupe and starts each run from the previous run's date, so every run returns only carriers you have not received. Ignored in lookup mode.",
+     "default": false
+    },
+    "activeOnly": {
+     "type": "boolean",
+     "description": "Keep only carriers with an active FMCSA census status (default). Turn off to include inactive records.",
+     "default": true
+    },
+    "requirePhone": {
+     "type": "boolean",
+     "description": "Return only carriers with a phone or cell number on file.",
+     "default": false
+    },
+    "carrierOperation": {
+     "type": "string",
+     "description": "Interstate = hauls across state lines. Intrastate = operates inside one state only.",
+     "default": "any",
+     "enum": [
+      "any",
+      "interstate",
+      "intrastate"
+     ]
+    },
+    "minPowerUnits": {
+     "type": "integer",
+     "description": "Only carriers with at least this many trucks (power units). 0 = no minimum. Most new authorities run 1-5 trucks.",
+     "default": 0
+    },
+    "maxPowerUnits": {
+     "type": "integer",
+     "description": "Only carriers with at most this many trucks. 0 = no maximum.",
+     "default": 0
+    },
+    "minDrivers": {
+     "type": "integer",
+     "description": "Only carriers reporting at least this many drivers. 0 = no minimum.",
+     "default": 0
+    },
+    "maxDrivers": {
+     "type": "integer",
+     "description": "Only carriers reporting at most this many drivers. 0 = no maximum.",
+     "default": 0
+    },
+    "hazmatOnly": {
+     "type": "boolean",
+     "description": "Return only carriers flagged as hazardous-materials carriers in the FMCSA census.",
+     "default": false
+    },
+    "forHireOnly": {
+     "type": "boolean",
+     "description": "USDOT numbers are also issued to businesses that only move their own goods (contractors, landscapers, home improvement firms). Turn this on to keep only carriers registered as authorized or exempt for-hire, i.e. companies that haul freight for others. About 3 in 4 new registrations pass (Sept 2026 data).",
+     "default": false
+    },
+    "authorityStatus": {
+     "type": "string",
+     "description": "Keep only carriers whose operating authority (MC/MX docket) has this status in the FMCSA authority history. Brand-new carriers are usually Pending until their authority is granted. 'Any' (default) applies no filter.",
+     "default": "any",
+     "enum": [
+      "any",
+      "Active",
+      "Pending",
+      "Inactive",
+      "Withdrawn"
+     ]
+    },
+    "includeAuthority": {
+     "type": "boolean",
+     "description": "Adds authority_type, authority_status, authority_granted_date and per-docket history from the FMCSA authority dataset (one extra free public API call per 100 carriers). Turn off to skip it.",
+     "default": true
+    },
+    "cargoTypes": {
+     "type": "array",
+     "description": "Only carriers that declare at least one of these cargo types on their filing. Keys: genfreight, household, metalsheet, motoveh, drivetow, logpole, bldgmat, mobilehome, machlrg, produce, liqgas, intermodal, passengers, oilfield, livestock, grainfeed, coalcoke, meat, garbage, usmail, chem, drybulk, coldfood, beverages, paperprod, utility, farmsupp, construct, waterwell, cargoothr.",
+     "default": []
+    },
+    "nameContains": {
+     "type": "string",
+     "description": "Only carriers whose legal or DBA name contains this text (case-insensitive), e.g. LOGISTICS.",
+     "default": ""
+    },
+    "companyName": {
+     "type": "string",
+     "description": "Lookup mode: find carriers whose legal or DBA name contains this text (case-insensitive), e.g. WERNER. Same matching as 'Company name contains'; use either one.",
+     "default": ""
+    },
+    "dotNumbers": {
+     "type": "array",
+     "description": "Look up these exact carriers by USDOT number, any registration date. When set, the 'new in the last N days' window is ignored. Turn off 'Only new since last run' and 'Only carriers with an email' to get every listed carrier.",
+     "default": []
+    },
+    "mcNumbers": {
+     "type": "array",
+     "description": "Look up carriers by MC (operating authority) number, digits only. Same behavior as USDOT lookup; can be combined with it.",
+     "default": []
+    },
+    "socrataAppToken": {
+     "type": "string",
+     "description": "Free app token from data.transportation.gov. Only useful for very large or very frequent pulls, to avoid shared rate limits. Can also be set with the SOCRATA_APP_TOKEN environment variable."
+    },
+    "webhookUrl": {
+     "type": "string",
+     "description": "Optional. Delivered carriers are POSTed here as JSON batches: { source, count, records: [...] }. Use it to push leads straight into a CRM, or an n8n, Make or Zapier webhook.",
+     "default": ""
+    },
+    "webhookBatchSize": {
+     "type": "integer",
+     "description": "How many records per webhook POST.",
+     "default": 100
+    }
+   },
+   "events": {
+    "carrier-record": 0.0024
+   }
+  },
+  {
+   "actor": "fmcsa-authority-revocation-alerts",
+   "title": "FMCSA Authority Revocation & Suspension Alerts",
+   "description": "FMCSA authority revocation and suspension alerts. Returns one row per notice: carrier, serve date, effective date, days left, a 0-100 risk score, phone, email, address, power units and a SAFER link. Input: days back, states, action types. From $3.80 per 1K alerts. No login.",
+   "required": [],
+   "properties": {
+    "daysBack": {
+     "type": "integer",
+     "description": "Keep notices FMCSA served in the last N days (1 to 120). Default 14.",
+     "default": 14
+    },
+    "includeVoluntary": {
+     "type": "boolean",
+     "description": "Off by default: only involuntary notices (FMCSA-initiated, usually 30 days before authority is suspended). Turn on to add voluntary suspensions requested by the carrier.",
+     "default": false
+    },
+    "actionTypes": {
+     "type": "array",
+     "description": "Optional override. Allowed values: involuntary-suspension, involuntary-revocation, voluntary-suspension, revocation, reinstatement. When empty, the include-voluntary switch decides."
+    },
+    "states": {
+     "type": "array",
+     "description": "Optional two-letter US state codes of the carrier physical address, for example TX, CA. Empty means all states."
+    },
+    "minPowerUnits": {
+     "type": "integer",
+     "description": "Keep carriers with at least this many power units (trucks and tractors) on their census filing. 0 keeps everyone, including carriers with no census match.",
+     "default": 0
+    },
+    "minRiskScore": {
+     "type": "integer",
+     "description": "Optional 0 to 100. Keep only rows at or above this risk score.",
+     "default": 0
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, highest risk score first. You pay only for rows delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "authority-alert": 0.0038
+   }
+  },
+  {
+   "actor": "fmcsa-insurance-cancellation-leads",
+   "title": "FMCSA Insurance Cancellation Leads for Trucking Agents",
+   "description": "FMCSA insurance cancellation leads for trucking insurance agents. Returns one row per carrier whose filed liability or cargo insurance is set to cancel: insurer, policy, cancel date, replacement flag, phone, email, fleet size, 0-100 lead score. Input: days ahead, types. From $1.90 per 1K leads.",
+   "required": [],
+   "properties": {
+    "daysAhead": {
+     "type": "integer",
+     "description": "Keep filings whose cancellation effective date falls within the next N days (0 = today only). Default 30.",
+     "default": 30
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Also keep filings that already cancelled in the last N days (carriers that may be uninsured right now). Default 0.",
+     "default": 0
+    },
+    "insuranceTypes": {
+     "type": "array",
+     "description": "Which filed coverage types to include. Liability (BIPD) is the one most carriers must keep on file to operate.",
+     "default": [
+      "BIPD",
+      "CARGO"
+     ]
+    },
+    "states": {
+     "type": "array",
+     "description": "Optional two-letter US state codes of the carrier physical address, for example TX, CA. Leave empty for all states."
+    },
+    "minPowerUnits": {
+     "type": "integer",
+     "description": "Keep carriers reporting at least this many trucks and tractors on their latest MCS-150 census form.",
+     "default": 0
+    },
+    "excludeWithReplacement": {
+     "type": "boolean",
+     "description": "On by default. Drops filings where the carrier already has a different active or pending policy of the same coverage type on file.",
+     "default": true
+    },
+    "activeCarriersOnly": {
+     "type": "boolean",
+     "description": "On by default. Drops carriers whose USDOT status in the census file is not active.",
+     "default": true
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, highest lead score first. You pay only for rows delivered. Hard cap 20,000.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "cancellation-lead": 0.0025
+   }
+  },
+  {
+   "actor": "uk-land-registry-sold-prices",
+   "title": "UK Land Registry Sold Prices: Price Paid Data by Postcode",
+   "description": "Search UK house sold prices from HM Land Registry Price Paid Data by postcode, street, town or county, with date, property type and new-build filters, median/average prices and a new-sales monitor.",
+   "required": [],
+   "properties": {
+    "postcodes": {
+     "type": "array",
+     "description": "Full UK postcodes, e.g. M1 1AE. One search per postcode. If given, towns, districts and counties are ignored."
+    },
+    "towns": {
+     "type": "array",
+     "description": "Town names as recorded by HM Land Registry, e.g. LEEDS. Exact match."
+    },
+    "districts": {
+     "type": "array",
+     "description": "Local authority district names, e.g. CITY OF WESTMINSTER. Exact match."
+    },
+    "counties": {
+     "type": "array",
+     "description": "County names, e.g. WEST YORKSHIRE or GREATER LONDON. Exact match."
+    },
+    "street": {
+     "type": "string",
+     "description": "Narrow the area to one street name, e.g. NEWTON STREET. Exact match, combined with the town, district, county or postcode."
+    },
+    "yearsBack": {
+     "type": "integer",
+     "description": "Only sales in the last N years. Ignored if Date from is set."
+    },
+    "dateFrom": {
+     "type": "string",
+     "description": "Earliest transfer date, e.g. 2024-01-01."
+    },
+    "dateTo": {
+     "type": "string",
+     "description": "Latest transfer date."
+    },
+    "propertyTypes": {
+     "type": "array",
+     "description": "Leave empty for all types."
+    },
+    "newBuild": {
+     "type": "string",
+     "description": "Filter by the new-build flag.",
+     "default": "any",
+     "enum": [
+      "any",
+      "only",
+      "exclude"
+     ]
+    },
+    "minPrice": {
+     "type": "integer",
+     "description": "Optional lower price bound."
+    },
+    "maxPrice": {
+     "type": "integer",
+     "description": "Optional upper price bound."
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Cap on sale records delivered (and charged) this run, split evenly across the places searched. Most recent first.",
+     "default": 100
+    },
+    "includeStats": {
+     "type": "boolean",
+     "description": "Adds one free summary row per place: count, median, average, min, max and a breakdown by property type.",
+     "default": true
+    },
+    "monitorNewSales": {
+     "type": "boolean",
+     "description": "Skip sales delivered in a previous run (tracked in a named key-value store). Schedule the actor daily or weekly to be told about new sales. A repeat run with nothing new delivers and charges nothing.",
+     "default": false
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Named key-value store that remembers delivered sales. Change it to keep separate monitors or reset it.",
+     "default": "uk-sold-prices-seen"
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "sale-returned": 0.002
+   }
+  },
+  {
+   "actor": "detroit-building-permits",
+   "title": "Detroit Building Permits: Business Owners",
+   "description": "Building permits issued by the City of Detroit (BSEED, official open data) with the owner of record and mailing address from the city parcel file. Filter by valuation, keyword, use type, business owners only. Lead score and delta mode for new permits.",
+   "required": [],
+   "properties": {
+    "sinceDays": {
+     "type": "integer",
+     "description": "Permits issued in the last N days. Ignored when Date from is set.",
+     "default": 30
+    },
+    "dateFrom": {
+     "type": "string",
+     "description": "Earliest issue date. Optional."
+    },
+    "dateTo": {
+     "type": "string",
+     "description": "Latest issue date. Optional, default today."
+    },
+    "minValuation": {
+     "type": "integer",
+     "description": "Keep permits whose estimated cost is at least this. 0 = no minimum.",
+     "default": 0
+    },
+    "permitTypes": {
+     "type": "array",
+     "description": "Match permit type text, for example Alteration, New, Addition, Change of Use, Fire Repair. Empty = all.",
+     "default": []
+    },
+    "keywords": {
+     "type": "array",
+     "description": "Match words in the work description or permit type, for example roof, HVAC, window. Any match keeps the permit. Empty = all.",
+     "default": []
+    },
+    "useTypes": {
+     "type": "array",
+     "description": "commercial, industrial, multifamily (5+ units), residential (1 to 4 units). Empty = all.",
+     "default": []
+    },
+    "excludeResidential1to4": {
+     "type": "boolean",
+     "description": "Drops single and two family homes (the bulk of Detroit permits).",
+     "default": true
+    },
+    "businessOwnersOnly": {
+     "type": "boolean",
+     "description": "Keep permits whose owner of record looks like an organization (LLC, INC, CORP, CO, TRUST, CHURCH, CITY and similar). Drops owners that look like individuals.",
+     "default": true
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many permits.",
+     "default": 50
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Skip permits already returned by an earlier run that used the same state store.",
+     "default": false
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Named key-value store that remembers returned permit numbers.",
+     "default": "detroit-building-permits-seen"
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "apify-default-dataset-item": 0.0045
+   }
+  },
+  {
+   "actor": "city-council-agendas",
+   "title": "City Council Agendas & Meetings Scraper: Votes, Agenda PDFs",
+   "description": "City council agendas and meetings from 18 US cities via the official Legistar Web API. Meeting date and time, body, matter, status, action, council vote result, agenda PDF and attachment links. Keyword filters, deduped alerts, 93 passing tests. Pay per agenda item.",
+   "required": [],
+   "properties": {
+    "clients": {
+     "type": "array",
+     "description": "Legistar city slugs (the part before .legistar.com), e.g. seattle, denver, boston, phoenix, nashville. Leave empty for all 18 built-in cities. Any other Legistar slug can be tried; cities that need a private token are reported as unsupported and never charged.",
+     "default": [
+      "seattle",
+      "denver",
+      "boston"
+     ]
+    },
+    "keywords": {
+     "type": "array",
+     "description": "Keep only items whose title or matter name contains ANY of these (not case-sensitive), e.g. zoning, rezone, liquor license, contract, bond. Leave empty for every item."
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Used when 'Meetings from' is empty.",
+     "default": 7
+    },
+    "daysAhead": {
+     "type": "integer",
+     "description": "Used when 'Meetings to' is empty.",
+     "default": 30
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Hard cap on agenda items returned, and charged, in this run. At $0.00098 per item (Free plan), 1,000 items = $0.98.",
+     "default": 200
+    },
+    "bodyFilter": {
+     "type": "string",
+     "description": "Part of the committee or body name, e.g. \"planning\", \"city council\", \"budget\". Not case-sensitive. Empty = all bodies."
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Skip items you already received in an earlier run (and never charge for them again). Turn off to re-pull the same date range.",
+     "default": true
+    },
+    "dateFrom": {
+     "type": "string",
+     "description": "Start of the meeting date range, YYYY-MM-DD. Leave empty to use \"Days back\"."
+    },
+    "dateTo": {
+     "type": "string",
+     "description": "End of the meeting date range, YYYY-MM-DD. Leave empty to use \"Days ahead\"."
+    },
+    "includeAttachments": {
+     "type": "boolean",
+     "description": "Add attachment links (staff reports, ordinance text) per item.",
+     "default": true
+    },
+    "includeMatterDetails": {
+     "type": "boolean",
+     "description": "One extra request per item with a matter, adds matterTitle, matterIntroDate, matterPassedDate, matterBodyName.",
+     "default": false
+    },
+    "includeCancelled": {
+     "type": "boolean",
+     "description": "Include meetings whose agenda status is Cancelled.",
+     "default": false
+    },
+    "maxEventsPerClient": {
+     "type": "integer",
+     "description": "Safety cap on meetings fetched per city per run.",
+     "default": 150
+    }
+   },
+   "events": {
+    "agenda-item": 0.00098
+   }
+  },
+  {
+   "actor": "state-liquor-license-new-applications",
+   "title": "New Liquor License Applications by State: NY, TX, MO",
+   "description": "New liquor license applications from official NY, TX and MO open data: bars and restaurants about to open. Returns one row per license record: business name, license type, status, filing date, address, venue category and a lead score. Input: states, days back. From $0.93 per 1K records.",
+   "required": [],
+   "properties": {
+    "states": {
+     "type": "array",
+     "description": "Two-letter state codes to read. Supported: NY (pending applications and new licenses), TX (new TABC licenses), MO (new licenses). Leave empty for all.",
+     "default": [
+      "NY",
+      "TX",
+      "MO"
+     ]
+    },
+    "recordKind": {
+     "type": "string",
+     "description": "application = filed but not yet approved (best lead timing; NY only). issued = a license that was recently granted.",
+     "default": "all",
+     "enum": [
+      "all",
+      "application",
+      "issued"
+     ]
+    },
+    "licenseTypeContains": {
+     "type": "array",
+     "description": "Keep records whose license type contains at least one of these words (case-insensitive). Example: [\"restaurant\", \"tavern\", \"mixed beverage\"]. Leave empty for all types."
+    },
+    "countyOrCityContains": {
+     "type": "string",
+     "description": "Keep records whose city or county contains this text. Example: \"Brooklyn\" or \"Harris\". Leave empty for everywhere."
+    },
+    "newSinceDays": {
+     "type": "integer",
+     "description": "Keep records whose application or issue date is within the last N days.",
+     "default": 30
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Monitor mode. Skips records that an earlier run of this Actor already delivered, so a weekly schedule returns only fresh leads.",
+     "default": false
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many records, highest lead score first. You pay only for records delivered.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "license-record": 0.00093
+   }
+  },
+  {
+   "actor": "usda-organic-certified-operations",
+   "title": "USDA Organic Certified Operations Leads",
+   "description": "USDA organic certified operations from the public Organic INTEGRITY Database. Returns one row per operation: name, certifier, scopes, products, status and date, city, state and a new-to-registry flag. Input: days back, status, states, scopes or product. From $5.00 per 1K operations.",
+   "required": [],
+   "properties": {
+    "sinceDays": {
+     "type": "integer",
+     "description": "Keep operations whose certification status took effect within this many days. 90 shows the newest certifications. Use 0 for no date limit.",
+     "default": 90
+    },
+    "certificationStatus": {
+     "type": "string",
+     "description": "Status of the operation. Certified is the usual choice for lead lists.",
+     "default": "Certified",
+     "enum": [
+      "Certified",
+      "Suspended",
+      "Surrendered",
+      "Revoked",
+      "Any"
+     ]
+    },
+    "states": {
+     "type": "array",
+     "description": "Optional US state codes or names, for example MI, OH, California. Empty keeps every state and country."
+    },
+    "countries": {
+     "type": "array",
+     "description": "Optional country names, for example United States, Mexico, Canada."
+    },
+    "scopes": {
+     "type": "array",
+     "description": "Optional. Keep operations certified in at least one of these scopes. HANDLING covers processors, packers and distributors."
+    },
+    "productContains": {
+     "type": "string",
+     "description": "Optional text that must appear in the certified products, for example blueberries, eggs or maple."
+    },
+    "nameContains": {
+     "type": "string",
+     "description": "Optional text that must appear in the operation name or former names."
+    },
+    "certifierContains": {
+     "type": "string",
+     "description": "Optional text that must appear in the certifying agent name, for example Oregon Tilth."
+    },
+    "onlyNewToRegistry": {
+     "type": "boolean",
+     "description": "Keep only operations that were not in the previous snapshot, which means first-time listings rather than renewals or reinstatements.",
+     "default": false
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many rows, newest status change first.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "operation-result": 0.005
+   }
+  },
+  {
+   "actor": "uspto-trademark-search",
+   "title": "Trademark Search: USPTO Marks, Owners, Status & Classes",
+   "description": "Trademark search on the public USPTO database. Look up marks by name, owner, Nice class, status or filing date and get serial and registration numbers, status, owner, attorney, goods and services, a similarity score and a conflict-risk score for each mark. No login, no API key, no proxy.",
+   "required": [],
+   "properties": {
+    "searchTerms": {
+     "type": "array",
+     "description": "Brand names or words to look up in the USPTO trademark database. Each one is a separate search. Leave empty to search by owner, serial numbers or filing dates only."
+    },
+    "matchType": {
+     "type": "string",
+     "description": "All words finds marks containing every word you typed. Exact phrase needs the words in order. Similar spelling also finds near matches such as one wrong letter, useful for clearance checks.",
+     "default": "allWords",
+     "enum": [
+      "allWords",
+      "exact",
+      "similar"
+     ]
+    },
+    "ownerName": {
+     "type": "string",
+     "description": "Optional. Keep marks whose owner name contains all these words, for example \"Tesla\" or \"acme holdings\". Can be used alone to list a company's marks."
+    },
+    "niceClasses": {
+     "type": "array",
+     "description": "Optional. International (Nice) class numbers 1-45, for example 9 for software, 25 for clothing, 35 for business services, 42 for tech services. Keeps marks registered in any of them."
+    },
+    "status": {
+     "type": "string",
+     "description": "Live marks are the ones that can block you. Choose All to see the full history.",
+     "default": "live",
+     "enum": [
+      "live",
+      "dead",
+      "all"
+     ]
+    },
+    "filedFrom": {
+     "type": "string",
+     "description": "Optional. Filing date as YYYY-MM-DD. With no search term this lists the newest filings first."
+    },
+    "filedTo": {
+     "type": "string",
+     "description": "Optional. Filing date as YYYY-MM-DD."
+    },
+    "serialNumbers": {
+     "type": "array",
+     "description": "Optional. Look up specific applications by USPTO serial number (8 digits). When set, other filters are ignored."
+    },
+    "maxPerSearch": {
+     "type": "integer",
+     "description": "Upper limit for each mark searched. The USPTO service returns at most 10,000 records per search.",
+     "default": 200
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Hard cap on rows delivered (and charged) in one run.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "trademark-result": 0.004
+   }
+  },
+  {
+   "actor": "h1b-lca-sponsor-employers",
+   "title": "H-1B Sponsor Employers: LCA Filings, Wages, Job Titles",
+   "description": "H-1B sponsor employers from the free Department of Labor LCA disclosure data. Returns one row per employer: filings, certification rate, top job titles, median offered vs prevailing wage, worksites and a sponsor score. Input: employer name, states, job title keyword. Pay per employer, no login.",
+   "required": [],
+   "properties": {
+    "employerNameContains": {
+     "type": "string",
+     "description": "Optional text that must appear in the employer name, for example \"google\" or \"consulting\"."
+    },
+    "employerStates": {
+     "type": "array",
+     "description": "Optional two-letter state codes of the employer's headquarters address, for example MI, TX. Leave empty for all states."
+    },
+    "worksiteStates": {
+     "type": "array",
+     "description": "Optional two-letter state codes. Keep only filings whose worksite is in these states."
+    },
+    "jobTitleKeyword": {
+     "type": "string",
+     "description": "Optional word in the job title or occupation, for example \"data scientist\". Counts and wages then cover only matching filings."
+    },
+    "minFilings": {
+     "type": "integer",
+     "description": "Keep employers with at least this many filings in the quarter.",
+     "default": 5
+    },
+    "minSponsorScore": {
+     "type": "integer",
+     "description": "Optional 0 to 100. Keep only employers at or above this score.",
+     "default": 0
+    },
+    "fiscalYear": {
+     "type": "integer",
+     "description": "Optional federal fiscal year, for example 2025. Leave empty with the quarter for the newest available file."
+    },
+    "quarter": {
+     "type": "integer",
+     "description": "Optional fiscal quarter 1 to 4. Leave empty for the newest file of the chosen year."
+    },
+    "sourceUrl": {
+     "type": "string",
+     "description": "Optional advanced setting: a direct https link to a DOL LCA disclosure .xlsx file."
+    },
+    "liveDownload": {
+     "type": "boolean",
+     "description": "Off (default): read the bundled copy of the newest DOL file, which finishes in about a minute. On: download the workbook live from DOL (about 250 MB, slower) to pick up a quarter released after the bundled copy.",
+     "default": false
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Stop after this many employers, highest sponsor score first.",
+     "default": 100
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "employer-result": 0.004
+   }
+  },
+  {
+   "actor": "sanctions-screening",
+   "title": "OFAC Sanctions Screening: SDN List, EU, UN, UK Fuzzy Match",
+   "description": "OFAC sanctions screening for people, companies and vessels against the official OFAC SDN list, OFAC Consolidated, UN, EU and UK sanctions lists. Fuzzy match handles diacritics, transliteration, word order and aliases; optional DOB and country. Screening aid, not legal advice. Pay per name.",
+   "required": [],
+   "properties": {
+    "names": {
+     "type": "array",
+     "description": "One name per row: a person, company or vessel. Plain strings work. To add a date of birth, country or type to a name, use the JSON editor and give objects such as {\"name\": \"Ivan Petrov\", \"dob\": \"1975-03-02\", \"country\": \"Russia\", \"type\": \"person\"}. Word order, case, diacritics and punctuation do not matter. Up to 5,000 names per run. Example: [\"Acme Plumbing Supplies LLC\",\"Rafael Caro-Quintero\"].",
+     "default": [
+      "Rafael Caro-Quintero",
+      "Acme Plumbing Supplies LLC",
+      "Viktor Bout",
+      "Vladimir Putin",
+      "Maria Gonzalez Tire Shop"
+     ]
+    },
+    "lists": {
+     "type": "array",
+     "description": "Which official lists to download for this run. ofac_sdn = US Treasury Specially Designated Nationals (about 19,000 entries). ofac_consolidated = US non-SDN consolidated lists (SSI, FSE, NS-MBS and others). un = UN Security Council consolidated list. eu = EU consolidated financial sanctions list. uk = UK sanctions list (FCDO / OFSI). Each requested list must load for a name to be reported as clear.",
+     "default": [
+      "ofac_sdn",
+      "ofac_consolidated",
+      "un",
+      "eu",
+      "uk"
+     ]
+    },
+    "minScore": {
+     "type": "integer",
+     "description": "A name is flagged possible_match when its best score reaches this value. 100 means identical after normalisation. 85 to 90 is a sensible start for screening; lower it to catch more spelling variants at the cost of more false positives.",
+     "default": 85
+    },
+    "maxMatchesPerName": {
+     "type": "integer",
+     "description": "How many of the best-scoring list entries to return for each flagged name (one per list entry, best alias shown).",
+     "default": 3
+    },
+    "entityType": {
+     "type": "string",
+     "description": "Restrict matching to people, organisations or vessels for names that do not give their own type. 'any' compares against everything.",
+     "default": "any",
+     "enum": [
+      "any",
+      "person",
+      "entity",
+      "vessel"
+     ]
+    },
+    "includeAliases": {
+     "type": "boolean",
+     "description": "On by default. Aliases catch the many sanctioned parties listed under several spellings. Weak or low-quality aliases are included and marked.",
+     "default": true
+    },
+    "monitorMode": {
+     "type": "boolean",
+     "description": "Recurring-run mode: return only names whose screening outcome changed (new name, status flip, new or removed matched list entry, or a score-band change); unchanged names are skipped and not charged. The first run is a baseline and returns everything in scope. Unchanged records are not returned and not charged. Schedule the actor (Schedules tab) to get a recurring feed. Each row gets a changeType of new or changed.",
+     "default": false
+    },
+    "reportRemoved": {
+     "type": "boolean",
+     "description": "With monitor mode on, also emit one row with changeType \"removed\" for names that were on the watch list in an earlier run but are not in this run's names input (dropped from the list; a delisting shows up as a normal \"changed\" row, not here). Removed rows are free: they are not charged and never count toward your charge limit or max results. Nothing is reported as removed on the baseline run, when the fetch was incomplete or hit a cap, or when your input filters changed since the baseline (the next run re-learns the baseline instead). Default off.",
+     "default": false
+    },
+    "monitorName": {
+     "type": "string",
+     "description": "Name of the saved baseline. Use a different name per watch list so schedules do not overwrite each other. Default is 'default'. Example: \"vendor-onboarding\".",
+     "default": "default"
+    },
+    "minMatchScore": {
+     "type": "integer",
+     "description": "Same as Minimum score (50-100). When set it overrides Minimum score."
+    },
+    "subjectDob": {
+     "type": "string",
+     "description": "Default date of birth (YYYY-MM-DD or year) applied to every name that has none. A matching year raises the score, a different year lowers it."
+    },
+    "country": {
+     "type": "string",
+     "description": "Default country or nationality applied to names that have none. A match raises the score."
+    },
+    "topics": {
+     "type": "array",
+     "description": "Keep only matches whose sanctions program contains one of these words, for example SDGT, IRAN, RUSSIA. Empty = all.",
+     "default": []
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "name-screened": 0.0019
+   }
+  },
+  {
+   "actor": "cfpb-consumer-complaints-monitor",
+   "title": "CFPB Consumer Complaints Monitor",
+   "description": "CFPB consumer complaints monitor for the official CFPB Consumer Complaint Database. Returns one row per complaint, or one trend row per company with response stats. Input: companies, products, issues, states and dates. New-since-last-run mode. Published fields only. No API key.",
+   "required": [],
+   "properties": {
+    "mode": {
+     "type": "string",
+     "description": "Complaints = list matching complaints, newest first. New since last run = same, but never returns a complaint you already received (schedule it for monitoring). Company summary = one row per company with counts, change vs the previous period, monthly trend, top products/issues/states and response stats.",
+     "default": "complaints",
+     "enum": [
+      "complaints",
+      "newSince",
+      "companySummary"
+     ]
+    },
+    "companies": {
+     "type": "array",
+     "description": "Company names, for example Wells Fargo, Chase, Navy Federal. Matched by words, so Wells Fargo finds WELLS FARGO & COMPANY. Leave empty for all companies (in summary mode: the top companies by complaint volume).",
+     "default": [
+      "Wells Fargo"
+     ]
+    },
+    "exactCompanyName": {
+     "type": "boolean",
+     "description": "Match the company name exactly as CFPB spells it (for example WELLS FARGO & COMPANY) instead of by words.",
+     "default": false
+    },
+    "products": {
+     "type": "array",
+     "description": "CFPB product names, for example Credit card, Debt collection, Mortgage, Checking or savings account. Empty = all.",
+     "default": []
+    },
+    "issues": {
+     "type": "array",
+     "description": "CFPB issue names, for example Fraud or scam. Empty = all.",
+     "default": []
+    },
+    "states": {
+     "type": "array",
+     "description": "Two-letter state codes of the consumer, for example MI, TX. Empty = all.",
+     "default": []
+    },
+    "lookbackDays": {
+     "type": "integer",
+     "description": "Date range start = today minus this many days. Ignored when you set a start date.",
+     "default": 30
+    },
+    "dateFrom": {
+     "type": "string",
+     "description": "YYYY-MM-DD, date the complaint was received. Overrides the look-back.",
+     "default": ""
+    },
+    "dateTo": {
+     "type": "string",
+     "description": "YYYY-MM-DD. Empty = up to the latest data.",
+     "default": ""
+    },
+    "companyResponses": {
+     "type": "array",
+     "description": "Keep only these outcomes, for example Closed with monetary relief, Closed with explanation, In progress. Empty = all.",
+     "default": []
+    },
+    "timelyResponse": {
+     "type": "string",
+     "description": "Filter on whether the company answered on time.",
+     "default": "any",
+     "enum": [
+      "any",
+      "Yes",
+      "No"
+     ]
+    },
+    "submittedVia": {
+     "type": "array",
+     "description": "Channel the complaint came in, for example Web, Phone, Referral, Postal mail. Empty = all.",
+     "default": []
+    },
+    "searchText": {
+     "type": "string",
+     "description": "Free text matched against the published complaint fields. Ignored for a company when a company name is set.",
+     "default": ""
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Cap on rows delivered (and charged) this run, up to 5,000. In summary mode: the number of companies, up to 100. Start with 25.",
+     "default": 25
+    },
+    "trendMonths": {
+     "type": "integer",
+     "description": "How many calendar months of history to include in each company summary.",
+     "default": 6
+    },
+    "skipSeen": {
+     "type": "boolean",
+     "description": "In new-since mode, never return a complaint delivered in an earlier run. Turn off to return everything again.",
+     "default": true
+    },
+    "maxApiRequests": {
+     "type": "integer",
+     "description": "Safety cap on calls to the CFPB API for this run. A run that hits it returns what it found and says so.",
+     "default": 200
+    },
+    "maxRunSeconds": {
+     "type": "integer",
+     "description": "The run stops after this long and delivers what it found.",
+     "default": 600
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Name of the key-value store remembering delivered complaints. Change it to keep separate monitors.",
+     "default": "cfpb-consumer-complaints-monitor-seen"
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "complaint-returned": 0.0015,
+    "company-summary": 0.007
+   }
+  },
+  {
+   "actor": "zip-code-demographics-acs",
+   "title": "ZIP Code Demographics: Census Income, Age, Home Value by ZIP",
+   "description": "Census ACS 5-year demographics for any US ZIP code list, state or radius: income, age, education, home value, rent, race, jobs, commute, internet. Adds US percentiles, an affluence index and state/US comparison. One row per ZIP.",
+   "required": [],
+   "properties": {
+    "zipCodes": {
+     "type": "array",
+     "description": "5-digit US ZIP codes (ZIP+4 is fine, the first 5 digits are used). Each becomes one row. ZIPs with no Census ZIP Code Tabulation Area (PO-box or single-business ZIPs) are listed in the run summary and never charged."
+    },
+    "states": {
+     "type": "array",
+     "description": "Two-letter state codes (MI, TX, PR ...). Every ZIP Code Tabulation Area in each state is returned (assigned by the county holding most of its land). Use ALL for every ZIP in the US (about 33,000 rows). Combined with the other selectors as a union."
+    },
+    "radiusCenterZip": {
+     "type": "string",
+     "description": "Return every ZIP whose Census center point lies within radiusMiles of this ZIP's center point. Rows get a distanceMiles field and are sorted nearest first."
+    },
+    "radiusMiles": {
+     "type": "number",
+     "description": "Radius in miles around radiusCenterZip (0.1 to 250). Ignored without a center ZIP.",
+     "default": 10
+    },
+    "acsYear": {
+     "type": "string",
+     "description": "latest = the newest 5-year release the Census API serves (found automatically at run time; 2024 = the 2020-2024 estimates). Or pick a release year from 2020 on.",
+     "default": "latest",
+     "enum": [
+      "latest",
+      "2024",
+      "2023",
+      "2022",
+      "2021",
+      "2020"
+     ]
+    },
+    "variableGroups": {
+     "type": "array",
+     "description": "Topics to include. Population is always included. Leave empty for all. Fields of excluded groups are returned as null. The affluence index needs income, housing and education."
+    },
+    "compareToStateAndUs": {
+     "type": "boolean",
+     "description": "Add a comparison object with the same key metrics for the ZIP's state and the whole US, plus an index (100 = equal to the state or US value).",
+     "default": true
+    },
+    "usPercentiles": {
+     "type": "boolean",
+     "description": "Rank each ZIP against all US ZIP Code Tabulation Areas with 100+ residents (income, per-capita income, home value, education, poverty, population, density) and compute the 0-100 affluence index.",
+     "default": true
+    },
+    "minPopulation": {
+     "type": "integer",
+     "description": "Skip ZIPs with fewer residents than this (they are not charged). The default 1 skips uninhabited ZIP areas that have no data.",
+     "default": 1
+    },
+    "sortBy": {
+     "type": "string",
+     "description": "Row order. input keeps your ZIP list order (radius-only runs default to distance).",
+     "default": "input",
+     "enum": [
+      "input",
+      "zip",
+      "population",
+      "affluenceIndex",
+      "medianHouseholdIncome",
+      "distance"
+     ]
+    },
+    "maxZips": {
+     "type": "integer",
+     "description": "Upper limit on rows delivered (and charged) in this run.",
+     "default": 50000
+    },
+    "censusApiKey": {
+     "type": "string",
+     "description": "Optional: your own free key from api.census.gov/data/key_signup.html. Leave empty to use the actor's built-in key. Stored encrypted and never logged."
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "zip-profile": 0.00094
+   }
+  },
+  {
+   "actor": "openalex-research-papers-monitor",
+   "title": "OpenAlex Papers Search + New Paper Alerts",
+   "description": "Search scholarly papers in OpenAlex by keyword, author, institution, topic and year, with citation counts, open-access links and abstracts, or monitor for new papers since your last run.",
+   "required": [],
+   "properties": {
+    "query": {
+     "type": "string",
+     "description": "Search titles, abstracts and full text, e.g. 'graph neural networks'. Can be combined with the filters below."
+    },
+    "authors": {
+     "type": "array",
+     "description": "Author names, OpenAlex IDs (A123...) or ORCID iDs. Names resolve to the best OpenAlex match (shown in the run OUTPUT, check it)."
+    },
+    "institutions": {
+     "type": "array",
+     "description": "Institution names, OpenAlex IDs (I123...) or ROR ids, e.g. 'MIT'. Names resolve to the best match."
+    },
+    "topics": {
+     "type": "array",
+     "description": "Topic names or OpenAlex topic IDs (T123...), e.g. 'Machine learning in healthcare'."
+    },
+    "dois": {
+     "type": "array",
+     "description": "Fetch these specific papers by DOI (https://doi.org/... or bare 10.xxxx/...)."
+    },
+    "yearFrom": {
+     "type": "integer",
+     "description": "First publication year to include."
+    },
+    "yearTo": {
+     "type": "integer",
+     "description": "Last publication year to include."
+    },
+    "minCitations": {
+     "type": "integer",
+     "description": "Only papers cited at least this many times.",
+     "default": 0
+    },
+    "openAccessOnly": {
+     "type": "boolean",
+     "description": "Only papers with a free full-text version.",
+     "default": false
+    },
+    "sortBy": {
+     "type": "string",
+     "description": "Order of results. Monitor mode defaults to newest.",
+     "default": "relevance",
+     "enum": [
+      "relevance",
+      "citations",
+      "newest",
+      "oldest"
+     ]
+    },
+    "maxItems": {
+     "type": "integer",
+     "description": "Cap on paper records delivered (and charged) this run.",
+     "default": 25
+    },
+    "onlyNewSinceLastRun": {
+     "type": "boolean",
+     "description": "Skip papers already delivered in a previous run (tracked in a named key-value store) and only look at recent publications (see Days back). Schedule the actor to get a feed of new papers; a repeat run with nothing new delivers and charges 0 results.",
+     "default": false
+    },
+    "daysBack": {
+     "type": "integer",
+     "description": "Monitor mode: look at papers published in the last N days (ignored if 'Published from year' is set).",
+     "default": 30
+    },
+    "workTypes": {
+     "type": "array",
+     "description": "Optional OpenAlex types, e.g. article, preprint, review, dissertation, book-chapter."
+    },
+    "excludeRetracted": {
+     "type": "boolean",
+     "description": "Drop papers flagged as retracted.",
+     "default": true
+    },
+    "stateStoreName": {
+     "type": "string",
+     "description": "Named key-value store that remembers delivered papers. Change it to keep separate monitors or reset dedupe.",
+     "default": "openalex-papers-seen"
+    },
+    "openAlexApiKey": {
+     "type": "string",
+     "description": "Free key from openalex.org/settings/api. Without one, OpenAlex gives all keyless users on a network a small shared daily budget, so heavy runs may stop early; with a key you get your own."
+    },
+    "contactEmail": {
+     "type": "string",
+     "description": "Sent to OpenAlex as the polite-pool 'mailto' parameter."
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "paper-returned": 0.002
+   }
+  },
+  {
+   "actor": "hail-storm-zip-reports",
+   "title": "Hail Storm Reports by ZIP (NWS)",
+   "description": "Recent hail reports from the National Weather Service with hail size, the ZIP codes hit and a roof-damage tier. One row per ZIP or per report. Roofing and restoration lead lists. No login, no API key.",
+   "required": [],
+   "properties": {
+    "mode": {
+     "type": "string",
+     "description": "ZIP rows = one row per ZIP code hit (max hail size, report count, dates, roof-damage tier), best for roofing and restoration lead lists. Hail reports = one row per NWS hail report with its nearest ZIP and the ZIPs within your radius.",
+     "default": "zips",
+     "enum": [
+      "zips",
+      "reports"
+     ]
+    },
+    "lookbackDays": {
+     "type": "integer",
+     "description": "How many days of hail reports to read (1 to 365). Use 7 for the latest storms, 30 for a monthly list.",
+     "default": 30
+    },
+    "minHailInches": {
+     "type": "number",
+     "description": "Only hail at or above this diameter. 1.0 (quarter size) is where asphalt shingle damage usually starts; use 0.75 for penny size and up, 1.75 for golf ball and up.",
+     "default": 1
+    },
+    "states": {
+     "type": "array",
+     "description": "Two-letter state codes, for example TX, OK, CO. Empty = every state.",
+     "default": []
+    },
+    "zipCodes": {
+     "type": "array",
+     "description": "Optional watch list of 5-digit ZIP codes. Only reports within your radius of these ZIPs are returned, so you can check whether your territory was hit.",
+     "default": []
+    },
+    "radiusMiles": {
+     "type": "number",
+     "description": "A report counts as hitting every ZIP whose center point is within this many miles (0 to 25). The nearest ZIP is always included.",
+     "default": 5
+    },
+    "maxResults": {
+     "type": "integer",
+     "description": "Stop after this many rows. You are charged per row delivered.",
+     "default": 80
+    },
+    "widenIfEmpty": {
+     "type": "boolean",
+     "description": "In winter there may be no hail in the window. When on, an empty result is retried once over the last 180 days so you still get the latest storms, and the log says so.",
+     "default": true
+    },
+    "maxApiRequests": {
+     "type": "integer",
+     "description": "Safety cap on weather data requests per run (one per 10 days of look-back).",
+     "default": 60
+    }
+   },
+   "events": {
+    "apify-actor-start": 5e-05,
+    "hail-zip": 0.006,
+    "hail-report": 0.003
+   }
+  }
+ ],
+ "coming_january": [
+  "staffgap-nursing-home-staffing-need",
+  "triggerfeed-company-buying-signals",
+  "realbiz-business-reality-check"
+ ]
+}
